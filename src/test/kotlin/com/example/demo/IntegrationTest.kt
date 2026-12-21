@@ -7,19 +7,24 @@ import com.example.demo.fixtures.TestDatabaseCleanup
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeAll
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient
 import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.test.web.client.TestRestTemplate
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
+import org.springframework.test.web.servlet.client.RestTestClient
 import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.utility.DockerImageName
+import org.springframework.http.HttpEntity
+import org.springframework.http.HttpMethod
+import org.springframework.http.HttpStatusCode
 import java.time.LocalDate
 import java.util.logging.Logger
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, classes = [TestConfig::class])
+@AutoConfigureRestTestClient
 @Testcontainers
 @ActiveProfiles("test")
 abstract class IntegrationTest : TestDataFixtures() {
@@ -30,10 +35,47 @@ abstract class IntegrationTest : TestDataFixtures() {
     private lateinit var client: JdbcTemplate
 
     @Autowired
-    lateinit var restTemplate: TestRestTemplate
+    lateinit var restTemplate: RestTestClient
 
     @Autowired
     lateinit var clockProvider: FakeClockProvider
+
+    protected fun <T : Any> RestTestClient.getForEntity(url: String, responseType: Class<T>): TestHttpResponse<T> =
+        executeRequest(url, HttpMethod.GET, null, responseType)
+
+    protected fun <T : Any> RestTestClient.postForEntity(
+        url: String,
+        request: Any,
+        responseType: Class<T>
+    ): TestHttpResponse<T> = executeRequest(url, HttpMethod.POST, HttpEntity(request), responseType)
+
+    protected fun RestTestClient.put(url: String, request: Any) {
+        executeRequest(url, HttpMethod.PUT, HttpEntity(request), Void::class.java)
+    }
+
+    protected fun <T : Any> RestTestClient.exchange(
+        url: String,
+        method: HttpMethod,
+        request: HttpEntity<*>?,
+        responseType: Class<T>
+    ): TestHttpResponse<T> = executeRequest(url, method, request, responseType)
+
+    private fun <T : Any> RestTestClient.executeRequest(
+        url: String,
+        httpMethod: HttpMethod,
+        request: HttpEntity<*>?,
+        responseType: Class<T>
+    ): TestHttpResponse<T> {
+        val requestSpec = this.method(httpMethod).uri(url)
+        request?.let { entity -> requestSpec.headers { it.addAll(entity.headers) } }
+        val responseSpec = if (request?.body != null) {
+            requestSpec.body(request.body!!).exchange()
+        } else {
+            requestSpec.exchange()
+        }
+        val result = responseSpec.returnResult(responseType)
+        return TestHttpResponse(result.status, result.responseBody)
+    }
 
     @AfterEach
     internal fun tearDown() {
@@ -93,3 +135,5 @@ abstract class IntegrationTest : TestDataFixtures() {
         clockProvider.setTime(timestamp)
     }
 }
+
+data class TestHttpResponse<T>(val statusCode: HttpStatusCode, val body: T?)
