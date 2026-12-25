@@ -2,6 +2,7 @@ package com.example.demo.service
 
 import com.example.demo.entity.CreateDepositRequest
 import com.example.demo.entity.Deposit
+import com.example.demo.entity.DepositDetails
 import com.example.demo.repository.AccountRepository
 import com.example.demo.repository.DepositRepository
 import org.springframework.stereotype.Service
@@ -19,6 +20,8 @@ class DepositService(
 ) {
 
     fun findAll(): List<Deposit> = depositRepository.findAll()
+
+    fun withProfit(deposit: Deposit): DepositDetails = DepositProfitCalculator.calculate(deposit, clock.getDate())
 
     @Transactional(transactionManager = "transactionManager")
     fun create(request: CreateDepositRequest): Deposit {

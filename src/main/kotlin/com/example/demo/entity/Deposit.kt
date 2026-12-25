@@ -28,6 +28,29 @@ data class CreateDepositRequest(
     val deductFromAccount: Boolean? = null
 )
 
+data class DepositProfit(
+    val grossInterest: BigDecimal,
+    val tax: BigDecimal,
+    val netInterest: BigDecimal,
+    val payout: BigDecimal
+)
+
+data class DepositDetails(
+    val id: Long,
+    val name: String,
+    val accountId: Int,
+    val amount: BigDecimal,
+    val annualRate: BigDecimal,
+    val startDate: LocalDate,
+    val endDate: LocalDate,
+    val autoRenew: Boolean,
+    val earlyCloseInterestPercent: BigDecimal,
+    val atMaturity: DepositProfit,
+    val accruedInterest: BigDecimal,
+    val ifClosedToday: DepositProfit,
+    val lostNetInterest: BigDecimal
+)
+
 val depositMapper: (row: ResultSet, _: Any?) -> Deposit = { row, _ ->
     Deposit(
         row.getLong("id"),
