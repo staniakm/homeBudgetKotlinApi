@@ -9,7 +9,7 @@ Status: do akceptacji. Realizacja zaczyna się po zatwierdzeniu.
 - Przed każdym commitem przechodzi cały zestaw `./gradlew test`. Gdy coś padnie, nie ma commita.
 - Jeden krok to jeden commit. Bez pusha i bez wdrożenia, chyba że o to poprosisz.
 - Pracę dzielimy między subagentów: jeden pisze funkcję, drugi testy jednostkowe, trzeci integracyjne. Autor funkcji nie pisze ani nie zmienia jej testów, a testujący nie zmienia kodu aplikacji.
-- Testy powstają na podstawie specyfikacji, nie gotowego kodu. Główna sesja koordynuje, sama uruchamia pełne testy i robi commit.
+- TDD: testy powstają przed kodem, na podstawie specyfikacji. Najpierw muszą paść z braku funkcji, a dopiero potem powstaje kod, który je spełnia. Główna sesja koordynuje, sama uruchamia pełne testy i robi commit.
 - Przebieg opisują skille `implement-step`, `unit-tests` i `integration-tests` w `.claude/skills`.
 - Istniejące endpointy i ich odpowiedzi się nie zmieniają. Istniejących testów nie zmieniamy, żeby „przeszły”.
 - Każdy element ma własny skrypt SQL, który tylko dodaje tabele. Uruchamiasz go ręcznie, po kopii bazy, a przed wdrożeniem. Testy wykonują dokładnie ten sam skrypt.
@@ -138,4 +138,4 @@ Dywidendy, edycja i usuwanie zapisanych operacji, cykliczne zakładanie lokat, z
 ## 10. Ryzyka
 
 - Yahoo Finance nie ma oficjalnego, gwarantowanego API. Może przestać działać, dlatego źródło cen będzie wymienne. Symbole Twoich akcji są tam wysyłane.
-- Sposób zaokrąglania podatku trzeba potwierdzić w przepisach w kroku 2 elementu 1. Założenie: w górę do pełnego grosza.
+- Podatek 19% od odsetek zaokrąglamy w górę do pełnego grosza (Ordynacja podatkowa, art. 63 § 1a). Odsetki brutto zaokrąglamy do najbliższego grosza; bank może liczyć je minimalnie inaczej.

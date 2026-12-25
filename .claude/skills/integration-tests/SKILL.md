@@ -5,7 +5,7 @@ description: Write or extend integration tests in this repository (IntegrationTe
 
 # Integration tests
 
-You are not the author of the feature. Test the behaviour promised by the specification and the contract through the HTTP API and the real database.
+Tests come first: write them before the feature exists, and expect them to fail until it does. You are not the author of the feature. Test the behaviour promised by the specification and the contract through the HTTP API and the real database.
 
 ## Conventions
 

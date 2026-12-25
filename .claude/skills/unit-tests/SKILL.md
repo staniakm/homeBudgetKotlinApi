@@ -5,7 +5,7 @@ description: Write or extend fast unit tests (JUnit 5, Kotest matchers, Mockito,
 
 # Unit tests
 
-You are not the author of the feature. Derive the expected results from the specification and the contract, not from what the code returns.
+Tests come first: write them before the feature exists, and expect them to fail until it does. You are not the author of the feature. Derive the expected results from the specification and the contract, not from what the code returns.
 
 ## Scope
 
