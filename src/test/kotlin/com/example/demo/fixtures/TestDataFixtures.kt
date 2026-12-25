@@ -67,6 +67,10 @@ abstract class TestDataFixtures {
         executeInsert("insert into account (id, account_name,description, money, owner) values ($accountId, '$name','desc',$amount, 1)")
     }
 
+    fun createDeletedAccount(accountId: Int = 1, amount: BigDecimal = BigDecimal.ONE, name: String = "account") {
+        executeInsert("insert into account (id, account_name, description, money, owner, del) values ($accountId, '$name', 'desc', $amount, 1, true)")
+    }
+
     fun createIncomeType(id: Int = 1, name: String = "Income") {
         executeInsert("insert into salary_type(id, name) values ($id, '$name')")
     }

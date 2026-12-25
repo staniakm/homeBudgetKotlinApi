@@ -57,6 +57,10 @@ object SqlQueries {
     val UPDATE_ACCOUNT_WITH_NEW_AMOUNT = { updateAccountWithNewAmount() }
     val GET_SINGLE_ASSORTMENT_BY_ID = { getSingleAssortmentById() }
     val UPDATE_ASSORTMENT_CATEGORY = { updateAssortmentCategory() }
+    val WITHDRAW_AVAILABLE_MONEY: () -> String = { withdrawAvailableMoney() }
+    val CREATE_DEPOSIT: () -> String = { createDeposit() }
+    val GET_DEPOSITS: () -> String = { getDeposits() }
+    val GET_DEPOSIT_BY_ID: () -> String = { getDepositById() }
 
     private fun getSingleAssortmentById() = """select id, name, category from assortment where id = ?"""
     private fun updateAssortmentCategory() = """update assortment set category = ? where id = ?"""
@@ -78,6 +82,25 @@ object SqlQueries {
 
     private fun decreaseAccountMoney() = """
         update account set money = money - ? where id = ?
+    """.trimIndent()
+
+    private fun withdrawAvailableMoney() = """
+        update account set money = money - ? where del = false and id = ? and money >= ?
+    """.trimIndent()
+
+    private fun createDeposit() = """
+        insert into deposit (name, account_id, principal, annual_rate, start_date, end_date, auto_renew, early_close_interest_percent)
+        values (?,?,?,?,?,?,?,?) returning id
+    """.trimIndent()
+
+    private fun getDeposits() = """
+        select id, name, account_id, principal as amount, annual_rate, start_date, end_date, auto_renew, early_close_interest_percent
+        from deposit order by end_date, id
+    """.trimIndent()
+
+    private fun getDepositById() = """
+        select id, name, account_id, principal as amount, annual_rate, start_date, end_date, auto_renew, early_close_interest_percent
+        from deposit where id = ?
     """.trimIndent()
 
     private fun createNewMediaType() = """insert into media_type(name) values (?)""".trimIndent()

@@ -1,0 +1,43 @@
+package com.example.demo.entity
+
+import java.math.BigDecimal
+import java.sql.ResultSet
+import java.time.LocalDate
+
+data class Deposit(
+    val id: Long,
+    val name: String,
+    val accountId: Int,
+    val amount: BigDecimal,
+    val annualRate: BigDecimal,
+    val startDate: LocalDate,
+    val endDate: LocalDate,
+    val autoRenew: Boolean,
+    val earlyCloseInterestPercent: BigDecimal
+)
+
+data class CreateDepositRequest(
+    val name: String,
+    val accountId: Int,
+    val amount: BigDecimal,
+    val annualRate: BigDecimal,
+    val endDate: LocalDate,
+    val startDate: LocalDate? = null,
+    val autoRenew: Boolean? = null,
+    val earlyCloseInterestPercent: BigDecimal? = null,
+    val deductFromAccount: Boolean? = null
+)
+
+val depositMapper: (row: ResultSet, _: Any?) -> Deposit = { row, _ ->
+    Deposit(
+        row.getLong("id"),
+        row.getString("name") as String,
+        row.getInt("account_id"),
+        row.getBigDecimal("amount") as BigDecimal,
+        row.getBigDecimal("annual_rate") as BigDecimal,
+        row.getDate("start_date").toLocalDate() as LocalDate,
+        row.getDate("end_date").toLocalDate() as LocalDate,
+        row.getBoolean("auto_renew"),
+        row.getBigDecimal("early_close_interest_percent") as BigDecimal
+    )
+}

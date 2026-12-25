@@ -2,6 +2,7 @@ package com.example.demo.fixtures
 
 object TestDatabaseCleanup {
     val tables = listOf(
+        "deposit",
         "automatic_invoice_products",
         "income",
         "invoice_details",

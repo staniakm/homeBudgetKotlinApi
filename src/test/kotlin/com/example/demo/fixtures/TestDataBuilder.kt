@@ -170,6 +170,9 @@ class TestDataBuilder(private val fixtures: TestDataFixtures) {
     fun account(accountId: Int = 1, amount: BigDecimal = BigDecimal.ONE, name: String = "account") =
         fixtures.createAccount(accountId, amount, name)
 
+    fun deletedAccount(accountId: Int = 1, amount: BigDecimal = BigDecimal.ONE, name: String = "account") =
+        fixtures.createDeletedAccount(accountId, amount, name)
+
     fun incomeType(id: Int = 1, name: String = "Income") = fixtures.createIncomeType(id, name)
 
     fun accountOwner(id: Int = 1, name: String = "Owner name", description: String = "") =

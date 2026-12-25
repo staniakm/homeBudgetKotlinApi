@@ -1,0 +1,67 @@
+package com.example.demo.service
+
+import com.example.demo.entity.CreateDepositRequest
+import com.example.demo.entity.Deposit
+import com.example.demo.repository.AccountRepository
+import com.example.demo.repository.DepositRepository
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import java.math.BigDecimal
+
+private val MAX_AMOUNT = BigDecimal("9999999999999.99")
+private val MAX_PERCENT = BigDecimal("100")
+
+@Service
+class DepositService(
+    private val depositRepository: DepositRepository,
+    private val accountRepository: AccountRepository,
+    private val clock: ClockProviderInterface
+) {
+
+    fun findAll(): List<Deposit> = depositRepository.findAll()
+
+    @Transactional(transactionManager = "transactionManager")
+    fun create(request: CreateDepositRequest): Deposit {
+        val today = clock.getDate()
+        val startDate = request.startDate ?: today
+        val earlyCloseInterestPercent = request.earlyCloseInterestPercent ?: BigDecimal.ZERO
+
+        require(request.name.isNotBlank() && request.name.length <= 100) { "Name must have 1 to 100 characters" }
+        require(request.amount > BigDecimal.ZERO && request.amount <= MAX_AMOUNT && request.amount.hasMaxDecimals(2)) {
+            "Amount must be positive, at most $MAX_AMOUNT, with up to 2 decimal places"
+        }
+        require(request.annualRate.isPercent() && request.annualRate.hasMaxDecimals(4)) {
+            "Annual rate must be between 0 and 100, with up to 4 decimal places"
+        }
+        require(earlyCloseInterestPercent.isPercent() && earlyCloseInterestPercent.hasMaxDecimals(2)) {
+            "Early close interest percent must be between 0 and 100, with up to 2 decimal places"
+        }
+        require(startDate <= today) { "Start date cannot be in the future" }
+        // The start date is not after today, so this also puts the end date after the start date.
+        require(request.endDate > today) { "End date must be in the future" }
+
+        if (request.deductFromAccount ?: true) {
+            require(accountRepository.withdrawAvailable(request.accountId, request.amount)) {
+                "Account does not exist or has insufficient funds"
+            }
+        } else {
+            requireNotNull(accountRepository.findById(request.accountId)) { "Account does not exist" }
+        }
+
+        val id = depositRepository.create(
+            name = request.name,
+            accountId = request.accountId,
+            amount = request.amount,
+            annualRate = request.annualRate,
+            startDate = startDate,
+            endDate = request.endDate,
+            autoRenew = request.autoRenew ?: false,
+            earlyCloseInterestPercent = earlyCloseInterestPercent
+        )
+        return checkNotNull(depositRepository.findById(id)) { "Created deposit not found" }
+    }
+
+    private fun BigDecimal.isPercent() = this >= BigDecimal.ZERO && this <= MAX_PERCENT
+
+    private fun BigDecimal.hasMaxDecimals(max: Int) = stripTrailingZeros().scale() <= max
+}

@@ -88,6 +88,13 @@ class AccountRepository(private val helper: RepositoryHelper) {
         }
     }
 
+    fun withdrawAvailable(accountId: Int, value: BigDecimal): Boolean =
+        helper.updateJdbc(SqlQueries.WITHDRAW_AVAILABLE_MONEY) {
+            setBigDecimal(1, value)
+            setInt(2, accountId)
+            setBigDecimal(3, value)
+        } == 1
+
     fun increaseMoney(accountId: Int, sum: BigDecimal): Unit {
         decreaseMoney(accountId, sum.multiply(BigDecimal("-1")))
     }

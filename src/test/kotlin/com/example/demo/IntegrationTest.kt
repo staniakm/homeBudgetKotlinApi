@@ -92,7 +92,7 @@ abstract class IntegrationTest : TestDataFixtures() {
             .withDatabaseName("test")
             .withUsername("user")
             .withPassword("password")
-            .withInitScript("schema.sql")
+            .withInitScripts("schema.sql", "db/deposits.sql")
 
         @BeforeAll
         @JvmStatic
