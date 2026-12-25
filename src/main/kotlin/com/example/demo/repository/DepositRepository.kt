@@ -1,6 +1,8 @@
 package com.example.demo.repository
 
+import com.example.demo.entity.ClosedDeposit
 import com.example.demo.entity.Deposit
+import com.example.demo.entity.closedDepositMapper
 import com.example.demo.entity.depositMapper
 import org.springframework.stereotype.Repository
 import java.math.BigDecimal
@@ -34,4 +36,21 @@ class DepositRepository(private val helper: RepositoryHelper) {
 
     fun findById(id: Long): Deposit? =
         helper.jdbcQueryGetFirst(SqlQueries.GET_DEPOSIT_BY_ID, { setLong(1, id) }, depositMapper)
+
+    fun findClosed(): List<ClosedDeposit> =
+        helper.jdbcQueryGetList(SqlQueries.GET_CLOSED_DEPOSITS, {}, closedDepositMapper)
+
+    fun updateAutoRenew(id: Long, autoRenew: Boolean): Boolean =
+        helper.updateJdbc(SqlQueries.UPDATE_DEPOSIT_AUTO_RENEW) {
+            setBoolean(1, autoRenew)
+            setLong(2, id)
+        } == 1
+
+    fun close(id: Long, closedDate: LocalDate, grossInterest: BigDecimal, tax: BigDecimal): Boolean =
+        helper.updateJdbc(SqlQueries.CLOSE_DEPOSIT) {
+            setDate(1, Date.valueOf(closedDate))
+            setBigDecimal(2, grossInterest)
+            setBigDecimal(3, tax)
+            setLong(4, id)
+        } == 1
 }

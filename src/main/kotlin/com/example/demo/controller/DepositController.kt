@@ -1,7 +1,10 @@
 package com.example.demo.controller
 
+import com.example.demo.entity.CloseDepositRequest
+import com.example.demo.entity.ClosedDeposit
 import com.example.demo.entity.CreateDepositRequest
 import com.example.demo.entity.DepositDetails
+import com.example.demo.entity.UpdateDepositRequest
 import com.example.demo.service.DepositService
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.*
@@ -15,7 +18,20 @@ class DepositController(private val depositService: DepositService) {
     fun getDeposits(): ResponseEntity<List<DepositDetails>> =
         ResponseEntity.ok(depositService.findAll().map(depositService::withProfit))
 
+    @GetMapping("/closed")
+    fun getClosedDeposits(): ResponseEntity<List<ClosedDeposit>> = ResponseEntity.ok(depositService.findClosed())
+
     @PostMapping
     fun createDeposit(@RequestBody request: CreateDepositRequest): ResponseEntity<DepositDetails> =
         ResponseEntity.ok(depositService.withProfit(depositService.create(request)))
+
+    @PutMapping("/{id}")
+    fun updateDeposit(@PathVariable id: Long, @RequestBody request: UpdateDepositRequest): ResponseEntity<DepositDetails> =
+        ResponseEntity.ok(depositService.withProfit(depositService.updateAutoRenew(id, request)))
+
+    @PostMapping("/{id}/close")
+    fun closeDeposit(
+        @PathVariable id: Long,
+        @RequestBody(required = false) request: CloseDepositRequest?
+    ): ResponseEntity<ClosedDeposit> = ResponseEntity.ok(depositService.close(id, request ?: CloseDepositRequest()))
 }

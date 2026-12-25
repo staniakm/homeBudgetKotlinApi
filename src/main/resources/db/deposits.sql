@@ -13,7 +13,13 @@ CREATE TABLE public.deposit
     end_date                     date           NOT NULL,
     auto_renew                   boolean        NOT NULL,
     early_close_interest_percent numeric(5, 2)  NOT NULL CHECK (early_close_interest_percent BETWEEN 0 AND 100),
-    CHECK (end_date > start_date)
+    closed_date                  date           NULL,
+    gross_interest               numeric(15, 2) NULL CHECK (gross_interest >= 0),
+    tax                          numeric(15, 2) NULL CHECK (tax >= 0),
+    CHECK (end_date > start_date),
+    CHECK (tax <= gross_interest),
+    -- An active deposit has none of the closing values, a closed one has all of them.
+    CHECK (num_nonnulls(closed_date, gross_interest, tax) IN (0, 3))
 );
 
 -- Give access to every role that can already change accounts.

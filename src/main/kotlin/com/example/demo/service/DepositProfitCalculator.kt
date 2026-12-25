@@ -40,6 +40,9 @@ object DepositProfitCalculator {
         )
     }
 
+    // Tax is rounded up to a full grosz.
+    fun taxOn(grossInterest: BigDecimal): BigDecimal = (grossInterest * TAX_RATE).setScale(2, RoundingMode.UP)
+
     private fun interestUntil(deposit: Deposit, date: LocalDate): BigDecimal {
         val days = BigDecimal.valueOf(ChronoUnit.DAYS.between(deposit.startDate, date))
         return (deposit.amount * deposit.annualRate * days).divide(PERCENT_DAYS_IN_YEAR, 2, RoundingMode.HALF_UP)
@@ -49,8 +52,7 @@ object DepositProfitCalculator {
         (interest * percent).divide(HUNDRED, 2, RoundingMode.HALF_UP)
 
     private fun profit(amount: BigDecimal, grossInterest: BigDecimal): DepositProfit {
-        // Tax is rounded up to a full grosz.
-        val tax = (grossInterest * TAX_RATE).setScale(2, RoundingMode.UP)
+        val tax = taxOn(grossInterest)
         val netInterest = grossInterest - tax
         return DepositProfit(grossInterest, tax, netInterest, payout = amount + netInterest)
     }

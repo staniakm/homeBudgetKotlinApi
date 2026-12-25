@@ -40,14 +40,15 @@ Status: do akceptacji. Realizacja zaczyna się po zatwierdzeniu.
 - Odsetki = kwota × stopa × liczba dni / 365.
 - Koniec bez przedłużenia: kapitał i odsetki netto wracają na konto.
 - Koniec z przedłużeniem: powstaje nowa lokata na ten sam okres i procent, powiększona o odsetki netto.
-- Zerwanie przed czasem: wraca kapitał i zachowana część odsetek netto. Można podać rzeczywistą kwotę z banku.
+- Zerwanie przed czasem: wraca kapitał i zachowana część odsetek netto. Można podać rzeczywiste odsetki brutto i podatek z banku.
+- Lista lokat pokazuje tylko aktywne. Zakończone, z faktycznymi odsetkami i podatkiem, są na osobnej liście.
 - Dla każdej aktywnej lokaty lista pokazuje zysk przy zerwaniu dzisiaj obok zysku na koniec okresu:
   - odsetki narosłe do dziś = kwota × stopa × dni od startu / 365,
   - zysk przy zerwaniu = narosłe odsetki × zachowana część, brutto, podatek i netto,
   - kwota, która wróciłaby na konto, oraz ile zysku netto tracisz względem trzymania do końca.
 - Potencjalny zysk (na koniec i przy zerwaniu dzisiaj) jest liczony na żywo przy każdym zapytaniu i nie jest zapisywany w bazie. W bazie zostają tylko warunki lokaty oraz faktyczne odsetki i podatek po jej zakończeniu.
 
-**API:** `GET /api/deposits`, `POST /api/deposits`, `PUT /api/deposits/{id}` (przedłużanie), `POST /api/deposits/{id}/close`
+**API:** `GET /api/deposits`, `GET /api/deposits/closed`, `POST /api/deposits`, `PUT /api/deposits/{id}` (przedłużanie), `POST /api/deposits/{id}/close`
 
 **Kroki:**
 1. Tabela, zakładanie i lista lokat, pobranie kwoty z konta.

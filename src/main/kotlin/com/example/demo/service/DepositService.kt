@@ -1,8 +1,12 @@
 package com.example.demo.service
 
+import com.example.demo.entity.AccountIncomeRequest
+import com.example.demo.entity.CloseDepositRequest
+import com.example.demo.entity.ClosedDeposit
 import com.example.demo.entity.CreateDepositRequest
 import com.example.demo.entity.Deposit
 import com.example.demo.entity.DepositDetails
+import com.example.demo.entity.UpdateDepositRequest
 import com.example.demo.repository.AccountRepository
 import com.example.demo.repository.DepositRepository
 import org.springframework.stereotype.Service
@@ -11,6 +15,7 @@ import java.math.BigDecimal
 
 private val MAX_AMOUNT = BigDecimal("9999999999999.99")
 private val MAX_PERCENT = BigDecimal("100")
+private const val MAX_INCOME_DESCRIPTION_LENGTH = 100
 
 @Service
 class DepositService(
@@ -20,6 +25,8 @@ class DepositService(
 ) {
 
     fun findAll(): List<Deposit> = depositRepository.findAll()
+
+    fun findClosed(): List<ClosedDeposit> = depositRepository.findClosed()
 
     fun withProfit(deposit: Deposit): DepositDetails = DepositProfitCalculator.calculate(deposit, clock.getDate())
 
@@ -62,6 +69,69 @@ class DepositService(
             earlyCloseInterestPercent = earlyCloseInterestPercent
         )
         return checkNotNull(depositRepository.findById(id)) { "Created deposit not found" }
+    }
+
+    fun updateAutoRenew(id: Long, request: UpdateDepositRequest): Deposit {
+        val autoRenew = requireNotNull(request.autoRenew) { "autoRenew is required" }
+        require(depositRepository.updateAutoRenew(id, autoRenew)) { "Deposit does not exist or is already closed" }
+        return checkNotNull(depositRepository.findById(id)) { "Updated deposit not found" }
+    }
+
+    @Transactional(transactionManager = "transactionManager")
+    fun close(id: Long, request: CloseDepositRequest): ClosedDeposit {
+        validateInterest(request)
+        val today = clock.getDate()
+        val deposit = requireNotNull(depositRepository.findById(id)) { "Deposit does not exist" }
+
+        val calculated = DepositProfitCalculator.calculate(deposit, today).ifClosedToday
+        val grossInterest = request.grossInterest?.setScale(2) ?: calculated.grossInterest
+        val tax = request.tax?.setScale(2) ?: DepositProfitCalculator.taxOn(grossInterest)
+        val netInterest = grossInterest - tax
+
+        // The conditional updates decide; a failed one throws and rolls back the whole close.
+        require(depositRepository.close(id, today, grossInterest, tax)) { "Deposit is already closed" }
+        require(accountRepository.creditMoney(deposit.accountId, deposit.amount)) { "Account does not exist" }
+        if (netInterest > BigDecimal.ZERO) {
+            accountRepository.addIncome(
+                AccountIncomeRequest(
+                    accountId = deposit.accountId,
+                    value = netInterest,
+                    date = today,
+                    incomeDescription = "Odsetki: ${deposit.name}".take(MAX_INCOME_DESCRIPTION_LENGTH)
+                )
+            )
+        }
+
+        return ClosedDeposit(
+            id = deposit.id,
+            name = deposit.name,
+            accountId = deposit.accountId,
+            amount = deposit.amount,
+            annualRate = deposit.annualRate,
+            startDate = deposit.startDate,
+            endDate = deposit.endDate,
+            closedDate = today,
+            grossInterest = grossInterest,
+            tax = tax,
+            netInterest = netInterest,
+            payout = deposit.amount + netInterest
+        )
+    }
+
+    private fun validateInterest(request: CloseDepositRequest) {
+        val grossInterest = request.grossInterest
+        if (grossInterest == null) {
+            require(request.tax == null) { "Tax requires gross interest" }
+            return
+        }
+        require(grossInterest >= BigDecimal.ZERO && grossInterest <= MAX_AMOUNT && grossInterest.hasMaxDecimals(2)) {
+            "Gross interest must be between 0 and $MAX_AMOUNT, with up to 2 decimal places"
+        }
+        request.tax?.let {
+            require(it >= BigDecimal.ZERO && it <= grossInterest && it.hasMaxDecimals(2)) {
+                "Tax must be between 0 and the gross interest, with up to 2 decimal places"
+            }
+        }
     }
 
     private fun BigDecimal.isPercent() = this >= BigDecimal.ZERO && this <= MAX_PERCENT

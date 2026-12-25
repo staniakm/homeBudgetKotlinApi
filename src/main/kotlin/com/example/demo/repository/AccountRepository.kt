@@ -95,6 +95,12 @@ class AccountRepository(private val helper: RepositoryHelper) {
             setBigDecimal(3, value)
         } == 1
 
+    fun creditMoney(accountId: Int, value: BigDecimal): Boolean =
+        helper.updateJdbc(UPDATE_ACCOUNT_WITH_NEW_AMOUNT) {
+            setBigDecimal(1, value)
+            setInt(2, accountId)
+        } == 1
+
     fun increaseMoney(accountId: Int, sum: BigDecimal): Unit {
         decreaseMoney(accountId, sum.multiply(BigDecimal("-1")))
     }

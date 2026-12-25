@@ -61,6 +61,9 @@ object SqlQueries {
     val CREATE_DEPOSIT: () -> String = { createDeposit() }
     val GET_DEPOSITS: () -> String = { getDeposits() }
     val GET_DEPOSIT_BY_ID: () -> String = { getDepositById() }
+    val GET_CLOSED_DEPOSITS: () -> String = { getClosedDeposits() }
+    val UPDATE_DEPOSIT_AUTO_RENEW: () -> String = { updateDepositAutoRenew() }
+    val CLOSE_DEPOSIT: () -> String = { closeDeposit() }
 
     private fun getSingleAssortmentById() = """select id, name, category from assortment where id = ?"""
     private fun updateAssortmentCategory() = """update assortment set category = ? where id = ?"""
@@ -95,12 +98,26 @@ object SqlQueries {
 
     private fun getDeposits() = """
         select id, name, account_id, principal as amount, annual_rate, start_date, end_date, auto_renew, early_close_interest_percent
-        from deposit order by end_date, id
+        from deposit where closed_date is null order by end_date, id
     """.trimIndent()
 
     private fun getDepositById() = """
         select id, name, account_id, principal as amount, annual_rate, start_date, end_date, auto_renew, early_close_interest_percent
         from deposit where id = ?
+    """.trimIndent()
+
+    private fun getClosedDeposits() = """
+        select id, name, account_id, principal as amount, annual_rate, start_date, end_date, closed_date, gross_interest, tax,
+            gross_interest - tax as net_interest, principal + gross_interest - tax as payout
+        from deposit where closed_date is not null order by closed_date desc, id desc
+    """.trimIndent()
+
+    private fun updateDepositAutoRenew() = """
+        update deposit set auto_renew = ? where id = ? and closed_date is null
+    """.trimIndent()
+
+    private fun closeDeposit() = """
+        update deposit set closed_date = ?, gross_interest = ?, tax = ? where id = ? and closed_date is null
     """.trimIndent()
 
     private fun createNewMediaType() = """insert into media_type(name) values (?)""".trimIndent()
