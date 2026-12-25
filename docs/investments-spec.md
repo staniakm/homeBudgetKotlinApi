@@ -1,0 +1,141 @@
+# Specyfikacja: lokaty, obligacje, akcje, IKE/IKZE, cykliczne zakupy
+
+Status: do akceptacji. Realizacja zaczyna się po zatwierdzeniu.
+
+## 1. Zasady pracy
+
+- Pięć elementów realizujemy osobno, w kolejności z tego dokumentu. Kolejny zaczyna się po odbiorze poprzedniego.
+- Każdy element jest podzielony na małe kroki. Krok to działający kod razem z testami.
+- Przed każdym commitem przechodzi cały zestaw `./gradlew test`. Gdy coś padnie, nie ma commita.
+- Jeden krok to jeden commit. Bez pusha i bez wdrożenia, chyba że o to poprosisz.
+- Pracę dzielimy między subagentów: jeden pisze funkcję, drugi testy jednostkowe, trzeci integracyjne. Autor funkcji nie pisze ani nie zmienia jej testów, a testujący nie zmienia kodu aplikacji.
+- Testy powstają na podstawie specyfikacji, nie gotowego kodu. Główna sesja koordynuje, sama uruchamia pełne testy i robi commit.
+- Przebieg opisują skille `implement-step`, `unit-tests` i `integration-tests` w `.claude/skills`.
+- Istniejące endpointy i ich odpowiedzi się nie zmieniają. Istniejących testów nie zmieniamy, żeby „przeszły”.
+- Każdy element ma własny skrypt SQL, który tylko dodaje tabele. Uruchamiasz go ręcznie, po kopii bazy, a przed wdrożeniem. Testy wykonują dokładnie ten sam skrypt.
+
+## 2. Podjęte decyzje
+
+| Temat | Decyzja |
+|---|---|
+| Ceny akcji | Pobierane automatycznie z internetu |
+| Cykliczne wpłaty | Automatyczny zakup instrumentu |
+| Zmiany w bazie | Skrypt SQL uruchamiany ręcznie |
+| Odsetki | Brutto, podatek 19% i netto; na konto wpływa netto; IKE/IKZE bez podatku |
+
+## 3. Wspólne reguły
+
+- Operacja, na którą brakuje środków, jest odrzucana (400), a saldo się nie zmienia.
+- Zmiana salda i zapis operacji są w jednej transakcji. Ponowne uruchomienie rozliczenia niczego nie księguje drugi raz.
+- `deductFromAccount=false` pozwala dopisać coś, co już posiadasz, bez pomniejszania salda.
+- Odsetki netto trafiają do przychodów konta. Zwrot kapitału zmienia tylko saldo i nie jest przychodem.
+- Rozliczenia uruchamiają się po starcie aplikacji i co 6 godzin, więc nocna przerwa w sieci ich nie pomija.
+
+## 4. Element 1: lokaty
+
+**Dane:** nazwa, konto, kwota, oprocentowanie roczne, data startu i końca, automatyczne przedłużenie, część odsetek zachowywana przy zerwaniu (0-100%, domyślnie 0%).
+
+**Zachowanie:**
+- Założenie lokaty pobiera kwotę z konta.
+- Odsetki = kwota × stopa × liczba dni / 365.
+- Koniec bez przedłużenia: kapitał i odsetki netto wracają na konto.
+- Koniec z przedłużeniem: powstaje nowa lokata na ten sam okres i procent, powiększona o odsetki netto.
+- Zerwanie przed czasem: wraca kapitał i zachowana część odsetek netto. Można podać rzeczywistą kwotę z banku.
+- Dla każdej aktywnej lokaty lista pokazuje zysk przy zerwaniu dzisiaj obok zysku na koniec okresu:
+  - odsetki narosłe do dziś = kwota × stopa × dni od startu / 365,
+  - zysk przy zerwaniu = narosłe odsetki × zachowana część, brutto, podatek i netto,
+  - kwota, która wróciłaby na konto, oraz ile zysku netto tracisz względem trzymania do końca.
+- Potencjalny zysk (na koniec i przy zerwaniu dzisiaj) jest liczony na żywo przy każdym zapytaniu i nie jest zapisywany w bazie. W bazie zostają tylko warunki lokaty oraz faktyczne odsetki i podatek po jej zakończeniu.
+
+**API:** `GET /api/deposits`, `POST /api/deposits`, `PUT /api/deposits/{id}` (przedłużanie), `POST /api/deposits/{id}/close`
+
+**Kroki:**
+1. Tabela, zakładanie i lista lokat, pobranie kwoty z konta.
+2. Wyliczanie odsetek, podatku i kwoty netto na koniec okresu oraz przy zerwaniu dzisiaj.
+3. Zerwanie lokaty (na tych samych zasadach co podgląd) i zmiana ustawienia przedłużania.
+4. Automatyczne rozliczenie w dniu końca, z przedłużeniem i bez.
+
+## 5. Element 2: obligacje skarbowe
+
+**Dane:** konto, typ (OTS, ROR, DOR, TOS, COI, EDO, ROS, ROD), seria, liczba sztuk po 100 zł, data zakupu i wykupu, oprocentowanie okresów, marża, opłata za wcześniejszy wykup.
+
+**Zachowanie:**
+- Datę wykupu wylicza typ obligacji.
+- ROR, DOR i COI wypłacają odsetki co okres. Pozostałe wypłacają je przy wykupie.
+- Oprocentowanie zależne od inflacji lub stopy NBP wpisujesz dla kolejnych okresów. Dopóki go brakuje, wartość jest szacunkiem, a odsetki nie są księgowane.
+- Wcześniejszy wykup pomniejsza odsetki o opłatę. Można podać kwotę rzeczywistą.
+
+**API:** `GET /api/bonds`, `POST /api/bonds`, `PUT /api/bonds/{id}/rates`, `POST /api/bonds/{id}/redeem`
+
+**Kroki:**
+1. Tabele, zakup i lista obligacji.
+2. Wycena na dziś i wpisywanie oprocentowania okresów.
+3. Wcześniejszy wykup.
+4. Automatyczna wypłata odsetek i wykup w terminie.
+
+## 6. Element 3: akcje
+
+**Dane:** konto, symbol (np. `PKN.WA`, `AAPL`), kupno lub sprzedaż, liczba, cena, waluta, kurs, prowizja, data.
+
+**Zachowanie:**
+- Zysk zrealizowany liczony jest metodą FIFO, a niezrealizowany według ostatniej ceny. Oba w PLN, z prowizjami.
+- Nie można sprzedać więcej, niż się ma.
+- Ceny pochodzą z Yahoo Finance, a kursy walut z NBP. Awaria źródła nie blokuje aplikacji: zostaje ostatnia cena z jej datą.
+- Podatku od zysków z akcji aplikacja nie księguje (rozliczasz go w PIT-38).
+
+**API:** `GET /api/stocks`, `GET` i `POST /api/stocks/transactions`, `POST /api/stocks/quotes/refresh`
+
+**Kroki:**
+1. Tabela transakcji, kupno, sprzedaż i historia.
+2. Pozycje i zysk zrealizowany.
+3. Pobieranie cen i kursów na żądanie.
+4. Zysk niezrealizowany i automatyczne odświeżanie cen.
+
+## 7. Element 4: IKE/IKZE
+
+**Dane:** nazwa, właściciel, typ, saldo początkowe, wpłaty z bieżącego roku, działalność gospodarcza (wyższy limit IKZE).
+
+**Zachowanie:**
+- IKE/IKZE to zwykłe konto z oznaczeniem, więc można z niego kupować lokaty, obligacje i akcje, a istniejące przelewy na nie działają.
+- Stan = gotówka + lokaty + obligacje + akcje.
+- Przelew na IKE/IKZE liczy się do limitu rocznego. Wpłata ponad limit jest odrzucana.
+- Limity na lata 2026 i 2027 są w skrypcie, kolejne dopisujesz przez API.
+
+| Rok | IKE | IKZE | IKZE, działalność |
+|---|---|---|---|
+| 2026 | 28 260,00 zł | 11 304,00 zł | 16 956,00 zł |
+| 2027 | 30 099,00 zł | 12 039,60 zł | 18 059,40 zł |
+
+**API:** `GET` i `POST /api/retirement-accounts`, `GET` i `POST /api/retirement-accounts/{id}/contributions`, `PUT /api/retirement-accounts/limits`
+
+**Kroki:**
+1. Zakładanie konta i lista z gotówką.
+2. Wpłaty i limity roczne, także przez istniejące przelewy.
+3. Brak podatku od lokat i obligacji na tych kontach.
+4. Pełny stan konta z wyceną instrumentów.
+
+## 8. Element 5: cykliczne zakupy
+
+**Dane:** konto źródłowe i inwestycyjne, kwota, częstotliwość, data startu i końca, akcja albo typ obligacji.
+
+**Zachowanie:**
+- W terminie kwota przechodzi na konto inwestycyjne i kupowane są całe sztuki po ostatniej znanej cenie. Reszta przechodzi na następny raz. Ułamkowe akcje są opcją.
+- Zapis może różnić się od rzeczywistej transakcji u maklera. Aplikacja nie składa zleceń.
+- Gdy brakuje środków, ceny lub limitu IKE/IKZE, próba jest powtarzana przez 7 dni, a potem termin jest pomijany. Każdy wynik widać w historii.
+
+**API:** `GET` i `POST /api/investment-plans`, `PUT /api/investment-plans/{id}`, `GET /api/investment-plans/{id}/executions`
+
+**Kroki:**
+1. Tworzenie, lista, zmiana i wstrzymanie planu.
+2. Automatyczny zakup akcji.
+3. Automatyczny zakup obligacji.
+4. Ponawianie, pomijanie i historia wykonań.
+
+## 9. Poza zakresem
+
+Dywidendy, edycja i usuwanie zapisanych operacji, cykliczne zakładanie lokat, zmiany w aplikacji Android i desktopowej.
+
+## 10. Ryzyka
+
+- Yahoo Finance nie ma oficjalnego, gwarantowanego API. Może przestać działać, dlatego źródło cen będzie wymienne. Symbole Twoich akcji są tam wysyłane.
+- Sposób zaokrąglania podatku trzeba potwierdzić w przepisach w kroku 2 elementu 1. Założenie: w górę do pełnego grosza.
