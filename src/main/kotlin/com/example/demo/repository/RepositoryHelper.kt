@@ -64,9 +64,7 @@ class RepositoryHelper(val jdbcTemplate: JdbcTemplate) {
                 this
             }
         }, keyHolder)
-        val key = keyHolder.key
-        println("key: $key")
-        return key?.toLong()
+        return keyHolder.key?.toLong()
     }
 
     fun callProcedureJdbc(query: String, params: List<SqlParameter>, function: CallableStatement.() -> Unit) {

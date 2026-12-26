@@ -16,15 +16,13 @@ class ProductRepository(private val helper: RepositoryHelper) {
     fun getProduct(productId: Long): Product? = helper
         .jdbcQueryGetFirst(GET_PRODUCT_BY_ID, { setLong(1, productId) }, productRowMapper)
 
-    fun updateCategory(id: Long, categoryId: Long): Unit {
-        return helper
+    fun updateCategory(id: Long, categoryId: Long) {
+        helper
             .updateJdbc(
                 UPDATE_PRODUCT_CATEGORY
             ) {
                 setLong(1, categoryId)
                 setLong(2, id)
-            }.let {
-                println("Updated $it rows")
             }
     }
 }
