@@ -66,6 +66,10 @@ object SqlQueries {
     val GET_CLOSED_DEPOSITS: () -> String = { getClosedDeposits() }
     val UPDATE_DEPOSIT_AUTO_RENEW: () -> String = { updateDepositAutoRenew() }
     val CLOSE_DEPOSIT: () -> String = { closeDeposit() }
+    val CREATE_BOND: () -> String = { createBond() }
+    val CREATE_BOND_PERIOD: () -> String = { createBondPeriod() }
+    val GET_BONDS: () -> String = { getBonds() }
+    val GET_BOND_BY_ID: () -> String = { getBondById() }
 
     private fun getSingleAssortmentById() = """select id, name, category from assortment where id = ?"""
     private fun updateAssortmentCategory() = """update assortment set category = ? where id = ?"""
@@ -131,6 +135,29 @@ object SqlQueries {
 
     private fun closeDeposit() = """
         update deposit set closed_date = ?, gross_interest = ?, tax = ? where id = ? and closed_date is null
+    """.trimIndent()
+
+    private fun createBond() = """
+        insert into bond (account_id, type, series, quantity, purchase_price, purchase_date, maturity_date, recorded_date, margin, early_redemption_fee)
+        values (?,?,?,?,?,?,?,?,?,?) returning id
+    """.trimIndent()
+
+    private fun createBondPeriod() = """
+        insert into bond_period (bond_id, number, start_date, end_date, annual_rate) values (?,?,?,?,?)
+    """.trimIndent()
+
+    private fun getBonds() = """
+        select b.id, b.account_id, b.type, b.series, b.quantity, b.purchase_price, b.quantity * 100.00 as nominal_value,
+            b.purchase_date, b.maturity_date, b.recorded_date, b.margin, b.early_redemption_fee, p.number, p.start_date, p.end_date, p.annual_rate
+        from bond b join bond_period p on p.bond_id = b.id
+        where b.closed_date is null order by b.maturity_date, b.id, p.number
+    """.trimIndent()
+
+    private fun getBondById() = """
+        select b.id, b.account_id, b.type, b.series, b.quantity, b.purchase_price, b.quantity * 100.00 as nominal_value,
+            b.purchase_date, b.maturity_date, b.recorded_date, b.margin, b.early_redemption_fee, p.number, p.start_date, p.end_date, p.annual_rate
+        from bond b join bond_period p on p.bond_id = b.id
+        where b.id = ? order by p.number
     """.trimIndent()
 
     private fun createNewMediaType() = """insert into media_type(name) values (?)""".trimIndent()

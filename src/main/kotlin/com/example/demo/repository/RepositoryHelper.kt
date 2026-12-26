@@ -1,6 +1,8 @@
 package com.example.demo.repository
 
+import com.example.demo.entity.BondPeriod
 import com.example.demo.entity.NewInvoiceItemRequest
+import com.example.demo.repository.SqlQueries.CREATE_BOND_PERIOD
 import com.example.demo.repository.SqlQueries.CREATE_INVOICE_DETAILS
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.SqlParameter
@@ -16,6 +18,12 @@ class RepositoryHelper(val jdbcTemplate: JdbcTemplate) {
     fun batchCreateInvoiceItems(invoiceId: Long, items: List<NewInvoiceItemRequest>) {
         jdbcTemplate.batchUpdate(CREATE_INVOICE_DETAILS.invoke(), items.map { item ->
             arrayOf<Any>(invoiceId, item.totalPrice, item.amount, item.unitPrice, item.discount, item.shopItem.itemId)
+        })
+    }
+
+    fun batchCreateBondPeriods(bondId: Long, periods: List<BondPeriod>) {
+        jdbcTemplate.batchUpdate(CREATE_BOND_PERIOD.invoke(), periods.map { period ->
+            arrayOf<Any?>(bondId, period.number, period.startDate, period.endDate, period.annualRate)
         })
     }
 

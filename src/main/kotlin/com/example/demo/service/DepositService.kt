@@ -15,7 +15,6 @@ import java.math.BigDecimal
 import java.time.LocalDate
 
 private val MAX_AMOUNT = BigDecimal("9999999999999.99")
-private val MAX_PERCENT = BigDecimal("100")
 private const val MAX_INCOME_DESCRIPTION_LENGTH = 100
 
 @Service
@@ -166,8 +165,4 @@ class DepositService(
             }
         }
     }
-
-    private fun BigDecimal.isPercent() = this >= BigDecimal.ZERO && this <= MAX_PERCENT
-
-    private fun BigDecimal.hasMaxDecimals(max: Int) = stripTrailingZeros().scale() <= max
 }

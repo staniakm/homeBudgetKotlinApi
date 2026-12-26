@@ -1,6 +1,6 @@
 # Specyfikacja: lokaty, obligacje, akcje, IKE/IKZE, cykliczne zakupy
 
-Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2026-12-26). Następny: element 2 (obligacje), krok 1.
+Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2026-12-26). Element 2 (obligacje) w toku: krok 1 gotowy, następny krok 2.
 
 ## 1. Zasady pracy
 
@@ -62,13 +62,31 @@ Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2
 
 ## 5. Element 2: obligacje skarbowe
 
-**Dane:** konto, typ (OTS, ROR, DOR, TOS, COI, EDO, ROS, ROD), seria, liczba sztuk po 100 zł, data zakupu i wykupu, oprocentowanie okresów, marża, opłata za wcześniejszy wykup.
+**Dane:** konto, typ (OTS, ROR, DOR, TOS, COI, EDO, ROS, ROD), seria, liczba sztuk o nominale 100 zł, cena zakupu za sztukę, data zakupu i wykupu, oprocentowanie okresów, marża, opłata za wcześniejszy wykup.
 
 **Zachowanie:**
-- Datę wykupu wylicza typ obligacji.
+- Cena zakupu za sztukę jest opcjonalna i domyślnie wynosi 100 zł; niższą podaje się np. przy zamianie (99,90 zł). Z konta schodzi cena × liczba sztuk, a odsetki i wykup w terminie liczą się od nominału 100 zł.
+- Datę wykupu i serię wylicza API z typu i daty zakupu. Seria to typ oraz miesiąc i rok wykupu, np. `TOS1229`.
+
+| Typ | Okresy odsetkowe | Marża | Opłata |
+|---|---|---|---|
+| OTS | 1 × 3 miesiące | brak, stałe | brak |
+| ROR | 12 × miesiąc | tak | tak |
+| DOR | 24 × miesiąc | tak | tak |
+| TOS | 3 × rok | brak, stałe | tak |
+| COI | 4 × rok | tak | tak |
+| EDO | 10 × rok | tak | tak |
+| ROS | 6 × rok | tak | tak |
+| ROD | 12 × rok | tak | tak |
+
+- Koniec każdego okresu liczony jest od daty zakupu, a nie od końca poprzedniego okresu. Gdy w miesiącu nie ma takiego dnia, jest to ostatni dzień miesiąca. Dla obligacji rocznych kupionych 29 lutego to założenie, nie zapis z listu emisyjnego.
+- Marżę i opłatę (w zł za sztukę) podaje użytkownik, bo zależą od emisji.
+- Nie można dopisać obligacji, której wykup przypada dziś lub wcześniej.
+- Aplikacja zapamiętuje dzień dopisania obligacji. Odsetki z datą wypłaty wcześniejszą niż ten dzień są tylko historią: nie zmieniają salda ani przychodów, bo te kwoty są już w saldzie. Odsetki z datą wypłaty równą temu dniu lub późniejszą są księgowane. Zasada nie zależy od `deductFromAccount`.
 - ROR, DOR i COI wypłacają odsetki co okres. Pozostałe wypłacają je przy wykupie.
 - Oprocentowanie zależne od inflacji lub stopy NBP wpisujesz dla kolejnych okresów. Dopóki go brakuje, wartość jest szacunkiem, a odsetki nie są księgowane.
-- Wcześniejszy wykup pomniejsza odsetki o opłatę. Można podać kwotę rzeczywistą.
+- Podgląd wcześniejszego wykupu pomniejsza odsetki o opłatę.
+- Wcześniejszy wykup wymaga podania ceny za sztukę, która faktycznie wpływa na konto: z odsetkami, po opłacie i po podatku (np. 100,81 zł, ale też 99,50 zł). Na konto wpływa cena × liczba sztuk i nic więcej nie jest odejmowane.
 
 **API:** `GET /api/bonds`, `POST /api/bonds`, `PUT /api/bonds/{id}/rates`, `POST /api/bonds/{id}/redeem`
 
