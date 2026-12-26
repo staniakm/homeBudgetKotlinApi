@@ -1,7 +1,8 @@
 package com.example.demo.controller
 
-import com.example.demo.entity.Bond
+import com.example.demo.entity.BondDetails
 import com.example.demo.entity.CreateBondRequest
+import com.example.demo.entity.UpdateBondRatesRequest
 import com.example.demo.service.BondService
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.*
@@ -12,9 +13,14 @@ import org.springframework.web.bind.annotation.*
 class BondController(private val bondService: BondService) {
 
     @GetMapping
-    fun getBonds(): ResponseEntity<List<Bond>> = ResponseEntity.ok(bondService.findAll())
+    fun getBonds(): ResponseEntity<List<BondDetails>> =
+        ResponseEntity.ok(bondService.findAll().map(bondService::withValuation))
 
     @PostMapping
-    fun createBond(@RequestBody request: CreateBondRequest): ResponseEntity<Bond> =
-        ResponseEntity.ok(bondService.create(request))
+    fun createBond(@RequestBody request: CreateBondRequest): ResponseEntity<BondDetails> =
+        ResponseEntity.ok(bondService.withValuation(bondService.create(request)))
+
+    @PutMapping("/{id}/rates")
+    fun updateRates(@PathVariable id: Long, @RequestBody request: UpdateBondRatesRequest): ResponseEntity<BondDetails> =
+        ResponseEntity.ok(bondService.withValuation(bondService.updateRates(id, request)))
 }

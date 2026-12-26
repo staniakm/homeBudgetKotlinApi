@@ -23,6 +23,7 @@ class BondRepository(private val helper: RepositoryHelper) {
         recordedDate: LocalDate,
         margin: BigDecimal?,
         earlyRedemptionFee: BigDecimal?,
+        deductedFromAccount: Boolean,
         periods: List<BondPeriod>
     ): Long {
         val id = helper.insertWithReturnKeyJdbc(SqlQueries.CREATE_BOND) {
@@ -36,6 +37,7 @@ class BondRepository(private val helper: RepositoryHelper) {
             setDate(8, Date.valueOf(recordedDate))
             setBigDecimal(9, margin)
             setBigDecimal(10, earlyRedemptionFee)
+            setBoolean(11, deductedFromAccount)
         }!!
         helper.batchCreateBondPeriods(id, periods)
         return id
@@ -46,6 +48,17 @@ class BondRepository(private val helper: RepositoryHelper) {
 
     fun findById(id: Long): Bond? =
         helper.jdbcQueryGetList(SqlQueries.GET_BOND_BY_ID, { setLong(1, id) }, bondWithPeriodMapper).mergePeriods().firstOrNull()
+
+    fun findActiveForUpdate(id: Long): Bond? =
+        helper.jdbcQueryGetList(SqlQueries.GET_ACTIVE_BOND_FOR_UPDATE, { setLong(1, id) }, bondWithPeriodMapper)
+            .mergePeriods().firstOrNull()
+
+    fun updateRate(bondId: Long, number: Int, annualRate: BigDecimal): Boolean =
+        helper.updateJdbc(SqlQueries.UPDATE_BOND_RATE) {
+            setBigDecimal(1, annualRate)
+            setLong(2, bondId)
+            setInt(3, number)
+        } == 1
 
     // Keeps the order of the query, both for bonds and for their periods.
     private fun List<Bond>.mergePeriods(): List<Bond> =

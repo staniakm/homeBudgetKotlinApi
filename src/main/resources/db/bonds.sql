@@ -18,6 +18,8 @@ CREATE TABLE public.bond
     early_redemption_fee numeric(5, 2)  NULL CHECK (early_redemption_fee BETWEEN 0 AND 100),
     -- Payouts of periods that ended before this date are history only and are never booked.
     recorded_date        date           NOT NULL,
+    -- Whether the purchase took money from the account; tells if deleting the bond should give it back.
+    deducted_from_account boolean       NOT NULL,
     -- The columns below stay empty until the bond is redeemed (steps 3-4 of the specification).
     closed_date          date           NULL,
     payout               numeric(15, 2) NULL CHECK (payout >= 0),

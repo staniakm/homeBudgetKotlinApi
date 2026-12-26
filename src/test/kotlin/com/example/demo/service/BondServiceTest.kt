@@ -3,9 +3,14 @@ package com.example.demo.service
 import com.example.demo.FakeClockProvider
 import com.example.demo.entity.Account
 import com.example.demo.entity.Bond
+import com.example.demo.entity.BondDetails
 import com.example.demo.entity.BondPeriod
+import com.example.demo.entity.BondRate
+import com.example.demo.entity.BondRedemption
 import com.example.demo.entity.BondType
+import com.example.demo.entity.BondValuation
 import com.example.demo.entity.CreateBondRequest
+import com.example.demo.entity.UpdateBondRatesRequest
 import com.example.demo.repository.AccountRepository
 import com.example.demo.repository.BondRepository
 import io.kotest.assertions.throwables.shouldThrow
@@ -32,6 +37,9 @@ private const val FEE_MESSAGE = "Early redemption fee must be between 0 and 100,
 private const val PRICE_MESSAGE =
     "Purchase price must be greater than 0 and at most 100, with up to 2 decimal places"
 private const val MATURED_MESSAGE = "Bond has already matured"
+private const val UPDATED_RATE_MESSAGE = "Annual rate must be between 0 and 100, with up to 4 decimal places"
+private const val DUPLICATE_MESSAGE = "Each period can be given only once"
+private const val NOT_ACTIVE_MESSAGE = "Bond does not exist or is already redeemed"
 private const val FUNDS_MESSAGE = "Account does not exist or has insufficient funds"
 
 @Tag("unit")
@@ -43,13 +51,22 @@ class BondServiceTest {
 
     private var balance = BigDecimal("1000.00")
     private var accountExists = true
+    private var redeemed = false
     private val savedBonds = mutableListOf<Bond>()
+    private val savedDeductions = mutableListOf<Boolean>()
+    private val settledPeriods = mutableSetOf<Int>()
+    private val clock = FakeClockProvider("2026-12-26T00:00:00Z")
 
     // Answers are used instead of any(), which returns null and breaks non-null Kotlin parameters.
     private val bondRepository = mock(BondRepository::class.java, Answer<Any?> { call ->
         when (call.method.name) {
-            "create" -> bondId.also { savedBonds += call.toBond() }
+            "create" -> bondId.also {
+                savedBonds += call.toBond()
+                savedDeductions += call.getArgument<Boolean>(10)
+            }
             "findById" -> savedBonds.find { it.id == call.getArgument<Long>(0) }
+            "findActiveForUpdate" -> savedBonds.find { it.id == call.getArgument<Long>(0) && !redeemed }
+            "updateRate" -> updateSavedRate(call.getArgument(0), call.getArgument(1), call.getArgument(2))
             else -> RETURNS_DEFAULTS.answer(call)
         }
     })
@@ -63,7 +80,7 @@ class BondServiceTest {
         }
     })
 
-    private val service = BondService(bondRepository, accountRepository, FakeClockProvider("2026-12-26T00:00:00Z"))
+    private val service = BondService(bondRepository, accountRepository, clock)
 
     @Test
     fun `should return bonds in repository order`() {
@@ -374,6 +391,319 @@ class BondServiceTest {
         savedBonds.single().maturityDate shouldBe LocalDate.of(2026, 12, 27)
     }
 
+    @ParameterizedTest
+    @CsvSource("true,true", "false,false", ",true")
+    fun `should save whether money was deducted from account`(deductFromAccount: Boolean?, saved: Boolean) {
+        service.create(request(deductFromAccount = deductFromAccount))
+
+        savedDeductions shouldBe listOf(saved)
+    }
+
+    // Example D of the step 2 contract.
+    @Test
+    fun `should add valuation for the date from the clock and copy all fields`() {
+        val periods = listOf(
+            period(1, "2024-08-20", "2025-08-20", "6.80"),
+            period(2, "2025-08-20", "2026-08-20", "6.20"),
+            period(3, "2026-08-20", "2027-08-20", "4.90"),
+            period(4, "2027-08-20", "2028-08-20", null),
+            period(5, "2028-08-20", "2029-08-20", null),
+            period(6, "2029-08-20", "2030-08-20", null),
+            period(7, "2030-08-20", "2031-08-20", null),
+            period(8, "2031-08-20", "2032-08-20", null),
+            period(9, "2032-08-20", "2033-08-20", null),
+            period(10, "2033-08-20", "2034-08-20", null)
+        )
+        val edo = Bond(
+            id = 9,
+            accountId = 4,
+            type = BondType.EDO,
+            series = "EDO0834",
+            quantity = 50,
+            purchasePrice = BigDecimal("99.90"),
+            nominalValue = BigDecimal("5000.00"),
+            purchaseDate = LocalDate.of(2024, 8, 20),
+            maturityDate = LocalDate.of(2034, 8, 20),
+            recordedDate = LocalDate.of(2026, 12, 1),
+            margin = BigDecimal("1.50"),
+            earlyRedemptionFee = BigDecimal("2.00"),
+            periods = periods
+        )
+
+        service.withValuation(edo) shouldBe BondDetails(
+            id = 9,
+            accountId = 4,
+            type = BondType.EDO,
+            series = "EDO0834",
+            quantity = 50,
+            purchasePrice = BigDecimal("99.90"),
+            nominalValue = BigDecimal("5000.00"),
+            purchaseDate = LocalDate.of(2024, 8, 20),
+            maturityDate = LocalDate.of(2034, 8, 20),
+            recordedDate = LocalDate.of(2026, 12, 1),
+            margin = BigDecimal("1.50"),
+            earlyRedemptionFee = BigDecimal("2.00"),
+            periods = periods,
+            valuation = BondValuation(
+                date = today,
+                accruedInterest = BigDecimal("768.50"),
+                currentValue = BigDecimal("5768.50"),
+                estimated = false,
+                ifRedeemedToday = BondRedemption(
+                    available = true,
+                    deduction = BigDecimal("100.00"),
+                    grossProfit = BigDecimal("673.50"),
+                    tax = BigDecimal("127.97"),
+                    netProfit = BigDecimal("545.53"),
+                    payout = BigDecimal("5540.53")
+                )
+            )
+        )
+        mockingDetails(bondRepository).invocations.size shouldBe 0
+    }
+
+    @Test
+    fun `should recalculate valuation when the clock moves`() {
+        // 3 x 100 at 4.40% bought on 2026-12-10: 16 days give 0.193 for one bond, a whole year 4.40
+        service.withValuation(bond()).valuation.accruedInterest shouldBe BigDecimal("0.57")
+
+        clock.setTime("2027-12-10T00:00:00Z")
+
+        val valuation = service.withValuation(bond()).valuation
+        valuation.date shouldBe LocalDate.of(2027, 12, 10)
+        valuation.accruedInterest shouldBe BigDecimal("13.20")
+    }
+
+    @Test
+    fun `should update rates of several periods and return updated bond`() {
+        savedBonds += ror()
+
+        val result = service.updateRates(bondId, rates(3 to "3.75", 2 to "4.10", 4 to "3.5025"))
+
+        rateUpdates().toSet() shouldBe setOf(
+            listOf(bondId, 2, BigDecimal("4.1")),
+            listOf(bondId, 3, BigDecimal("3.75")),
+            listOf(bondId, 4, BigDecimal("3.5025"))
+        )
+        rateUpdates().size shouldBe 3
+        result shouldBe savedBonds.single()
+        result.normalized().periods.map { it.annualRate } shouldBe
+            listOf("4", "4.1", "3.75", "3.5025").map { BigDecimal(it) } + List(8) { null }
+        accountWrites() shouldBe emptyList()
+    }
+
+    @Test
+    fun `should correct rate entered earlier`() {
+        savedBonds += ror()
+        service.updateRates(bondId, rates(2 to "4.10"))
+
+        val result = service.updateRates(bondId, rates(2 to "4.20"))
+
+        result.normalized().periods[1].annualRate shouldBe BigDecimal("4.2")
+    }
+
+    // The margin is 1.50.
+    @ParameterizedTest(name = "period {0}, rate {1}")
+    @CsvSource(
+        "1,4.25,4.25", "1,1.49,1.49", "1,0,0", "1,0.0001,0.0001", "1,99.9999,99.9999", "1,100,100", // period 1 may be below margin
+        "2,1.50,1.5", "2,1.5001,1.5001", "2,100,100"
+    )
+    fun `should accept valid boundary rate`(number: Int, rate: String, saved: String) {
+        savedBonds += ror()
+
+        service.updateRates(bondId, rates(number to rate))
+
+        rateUpdates() shouldBe listOf(listOf(bondId, number, BigDecimal(saved)))
+    }
+
+    @Test
+    fun `should accept zero rate of later period when margin is zero`() {
+        savedBonds += ror().copy(margin = BigDecimal("0"))
+
+        service.updateRates(bondId, rates(2 to "0"))
+
+        rateUpdates() shouldBe listOf(listOf(bondId, 2, BigDecimal("0")))
+    }
+
+    @Test
+    fun `should reject empty list of rates`() {
+        savedBonds += ror()
+
+        shouldRejectRates("At least one rate is required", rates())
+    }
+
+    @Test
+    fun `should reject period given twice`() {
+        savedBonds += ror()
+
+        shouldRejectRates(DUPLICATE_MESSAGE, rates(2 to "4.10", 2 to "4.20"))
+        shouldRejectRates(DUPLICATE_MESSAGE, rates(2 to "4.10", 2 to "4.10"))
+        shouldRejectRates(DUPLICATE_MESSAGE, rates(2 to "4.10", 3 to "3.75", 2 to "4.20"))
+    }
+
+    // Period 1, so that a negative rate does not also break the margin rule.
+    @ParameterizedTest
+    @ValueSource(strings = ["-0.0001", "-1", "100.0001", "101", "4.12345", "0.00001"])
+    fun `should reject invalid rate`(rate: String) = shouldRejectWholeRequest(UPDATED_RATE_MESSAGE, 1, rate)
+
+    @ParameterizedTest
+    @ValueSource(ints = [-1, 0, 13, 100])
+    fun `should reject period which does not exist`(number: Int) =
+        shouldRejectWholeRequest("Period $number does not exist", number, "4.10")
+
+    @ParameterizedTest
+    @CsvSource("2,1.4999", "2,0", "4,1.49")
+    fun `should reject rate of later period lower than margin`(number: Int, rate: String) =
+        shouldRejectWholeRequest("Rate of period $number cannot be lower than the margin", number, rate)
+
+    // Today is 2026-12-26: period 4 starts on 2027-01-15 and period 5 on 2027-02-15.
+    @ParameterizedTest
+    @ValueSource(ints = [5, 12])
+    fun `should reject rate of period which is not known yet`(number: Int) =
+        shouldRejectWholeRequest("Rate of period $number is not known yet", number, "4.10")
+
+    @ParameterizedTest(name = "on {0} period may start until {1}")
+    @CsvSource(
+        "2026-12-01,2027-01-31,2027-02-01",
+        "2026-12-26,2027-01-31,2027-02-01",
+        "2026-12-31,2027-01-31,2027-02-01",
+        "2026-11-30,2026-12-31,2027-01-01",
+        "2027-01-01,2027-02-28,2027-03-01",
+        "2027-01-31,2027-02-28,2027-03-01", // the next month is shorter
+        "2028-01-31,2028-02-29,2028-03-01",
+        "2027-02-28,2027-03-31,2027-04-01"  // the next month is longer
+    )
+    fun `should accept rate of period starting by the last day of next month`(
+        date: LocalDate, lastAllowed: LocalDate, firstRejected: LocalDate
+    ) {
+        clock.setTime("${date}T00:00:00Z")
+        savedBonds += coiWithSecondPeriodFrom(firstRejected)
+        shouldRejectRates("Rate of period 2 is not known yet", rates(2 to "4.10"))
+
+        savedBonds.clear()
+        savedBonds += coiWithSecondPeriodFrom(lastAllowed)
+        service.updateRates(bondId, rates(2 to "4.10"))
+
+        rateUpdates() shouldBe listOf(listOf(bondId, 2, BigDecimal("4.1")))
+    }
+
+    @Test
+    fun `should reject rates of unknown bond`() = shouldRejectRates(NOT_ACTIVE_MESSAGE, rates(2 to "4.10"))
+
+    @Test
+    fun `should reject rates of redeemed bond`() {
+        savedBonds += ror()
+        redeemed = true
+
+        shouldRejectRates(NOT_ACTIVE_MESSAGE, rates(2 to "4.10"))
+    }
+
+    @ParameterizedTest
+    @EnumSource(BondType::class, names = ["OTS", "TOS"])
+    fun `should reject rates of fixed rate bond`(type: BondType) {
+        service.create(request(type = type))
+
+        shouldRejectRates("Rates cannot be changed for $type", rates(1 to "4.10"))
+    }
+
+    @ParameterizedTest
+    @EnumSource(BondType::class, names = ["ROR", "DOR", "COI", "EDO", "ROS", "ROD"])
+    fun `should update rate of every variable rate type`(type: BondType) {
+        service.create(request(type = type))
+
+        service.updateRates(bondId, rates(1 to "4.10"))
+
+        rateUpdates() shouldBe listOf(listOf(bondId, 1, BigDecimal("4.1")))
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [1, 2])
+    fun `should reject rate of settled period`(number: Int) {
+        savedBonds += ror()
+        settledPeriods += number
+
+        shouldThrow<IllegalArgumentException> {
+            service.updateRates(bondId, rates(number to "4.10"))
+        }.message shouldBe "Period $number is already settled"
+    }
+
+    @Test
+    fun `should reject whole request when one of its periods is settled`() {
+        savedBonds += ror()
+        settledPeriods += 2
+
+        shouldThrow<IllegalArgumentException> {
+            service.updateRates(bondId, rates(3 to "3.75", 2 to "4.10", 4 to "3.50"))
+        }.message shouldBe "Period 2 is already settled"
+    }
+
+    /** One invalid rate rejects the request also when a valid one stands before or after it. */
+    private fun shouldRejectWholeRequest(message: String, number: Int, rate: String) {
+        savedBonds += ror()
+
+        shouldRejectRates(message, rates(number to rate))
+        shouldRejectRates(message, rates(3 to "3.75", number to rate))
+        shouldRejectRates(message, rates(number to rate, 3 to "3.75"))
+    }
+
+    private fun shouldRejectRates(message: String, request: UpdateBondRatesRequest) {
+        val before = savedBonds.toList()
+
+        shouldThrow<IllegalArgumentException> { service.updateRates(bondId, request) }.message shouldBe message
+
+        rateUpdates() shouldBe emptyList()
+        savedBonds shouldBe before
+    }
+
+    private fun rateUpdates(): List<List<Any?>> = mockingDetails(bondRepository).invocations
+        .filter { it.method.name == "updateRate" }
+        .map { call -> call.arguments.map { if (it is BigDecimal) it.normalized() else it } }
+
+    private fun updateSavedRate(id: Long, number: Int, rate: BigDecimal): Boolean {
+        if (number in settledPeriods) return false
+        savedBonds.replaceAll { bond ->
+            if (bond.id != id) bond
+            else bond.copy(periods = bond.periods.map { if (it.number == number) it.copy(annualRate = rate) else it })
+        }
+        return true
+    }
+
+    private fun rates(vararg rates: Pair<Int, String>) =
+        UpdateBondRatesRequest(rates.map { (number, rate) -> BondRate(number, BigDecimal(rate)) })
+
+    /** Bought on 2026-10-15 with margin 1.50; only the rate of period 1 is known. */
+    private fun ror(): Bond {
+        val start = LocalDate.of(2026, 10, 15)
+        return bond().copy(
+            type = BondType.ROR,
+            series = "ROR1027",
+            purchaseDate = start,
+            maturityDate = LocalDate.of(2027, 10, 15),
+            margin = BigDecimal("1.50"),
+            periods = (1..12).map { number ->
+                BondPeriod(
+                    number = number,
+                    startDate = start.plusMonths(number - 1L),
+                    endDate = start.plusMonths(number.toLong()),
+                    annualRate = if (number == 1) BigDecimal("4.00") else null
+                )
+            }
+        )
+    }
+
+    private fun coiWithSecondPeriodFrom(start: LocalDate) = bond().copy(
+        type = BondType.COI,
+        purchaseDate = start.minusYears(1),
+        maturityDate = start.plusYears(3),
+        margin = BigDecimal("1.50"),
+        periods = listOf(
+            BondPeriod(1, start.minusYears(1), start, BigDecimal("6.00")),
+            BondPeriod(2, start, start.plusYears(1), null),
+            BondPeriod(3, start.plusYears(1), start.plusYears(2), null),
+            BondPeriod(4, start.plusYears(2), start.plusYears(3), null)
+        )
+    )
+
     /** The request itself is invalid, so it is rejected the same way whether or not money is to be withdrawn. */
     private fun shouldRejectWithoutWrites(request: CreateBondRequest, message: String) {
         balance = BigDecimal("999999999999.00")
@@ -471,7 +801,7 @@ class BondServiceTest {
         recordedDate = getArgument(7),
         margin = getArgument(8),
         earlyRedemptionFee = getArgument(9),
-        periods = getArgument(10)
+        periods = getArgument(11)
     )
 
     // The contract does not fix the scale of values passed to the repository, so it is ignored here.

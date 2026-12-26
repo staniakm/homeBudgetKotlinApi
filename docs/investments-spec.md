@@ -1,6 +1,6 @@
 # Specyfikacja: lokaty, obligacje, akcje, IKE/IKZE, cykliczne zakupy
 
-Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2026-12-26). Element 2 (obligacje) w toku: krok 1 gotowy, następny krok 2.
+Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2026-12-26). Element 2 (obligacje) w toku: kroki 1-2 gotowe, następny krok 3. Odbiór po kroku 6.
 
 ## 1. Zasady pracy
 
@@ -85,16 +85,52 @@ Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2
 - Aplikacja zapamiętuje dzień dopisania obligacji. Odsetki z datą wypłaty wcześniejszą niż ten dzień są tylko historią: nie zmieniają salda ani przychodów, bo te kwoty są już w saldzie. Odsetki z datą wypłaty równą temu dniu lub późniejszą są księgowane. Zasada nie zależy od `deductFromAccount`.
 - ROR, DOR i COI wypłacają odsetki co okres. Pozostałe wypłacają je przy wykupie.
 - Oprocentowanie zależne od inflacji lub stopy NBP wpisujesz dla kolejnych okresów. Dopóki go brakuje, wartość jest szacunkiem, a odsetki nie są księgowane.
+- Błędnie dopisaną obligację można usunąć razem z okresami:
+  - jeśli zakup pobrał pieniądze z konta, wraca dokładnie liczba sztuk × cena zakupu, jako zmiana salda, a nie przychód; jeśli nie pobrał, saldo się nie zmienia,
+  - nie można usunąć obligacji wykupionej ani takiej, z której zaksięgowano już wypłatę,
+  - ponowne usunięcie niczego nie oddaje drugi raz.
 - Podgląd wcześniejszego wykupu pomniejsza odsetki o opłatę.
 - Wcześniejszy wykup wymaga podania ceny za sztukę, która faktycznie wpływa na konto: z odsetkami, po opłacie i po podatku (np. 100,81 zł, ale też 99,50 zł). Na konto wpływa cena × liczba sztuk i nic więcej nie jest odejmowane.
 
-**API:** `GET /api/bonds`, `POST /api/bonds`, `PUT /api/bonds/{id}/rates`, `POST /api/bonds/{id}/redeem`
+**Wycena na dziś** (liczona na żywo, niezapisywana; wzory z listów emisyjnych z 2026 r.):
+- Wartość jednej sztuki jest zaokrąglana do grosza (połówka w górę), a potem mnożona przez liczbę sztuk. `r` to stopa okresu, `a` liczba dni od początku okresu do dziś (bez dziś), `D` rzeczywista liczba dni okresu.
+
+| Typ | Wartość sztuki |
+|---|---|
+| ROR, DOR | 100 × (1 + r × a / (D × 12)); zakończone okresy są już wypłacone |
+| COI | 100 × (1 + r × a / D); zakończone okresy są już wypłacone |
+| TOS, EDO, ROS, ROD | kapitał z odsetkami za zakończone okresy × (1 + r × a / D) |
+| OTS | 100 × (1 + r × a / (D × 4)) |
+
+- TOS ma dwa wzory (list emisyjny TOS0929):
+  - w dniu wykupu: 100 × (1 + r)³, zaokrąglone raz (załącznik 1),
+  - przed terminem: kapitał po zakończonych okresach jest zaokrąglany do grosza raz, z pełnej potęgi, np. 100 × (1 + r)² (załącznik 2).
+- W listach pozostałych typów wzór na wcześniejszy wykup i na wypłatę w terminie zaokrągla tak samo.
+- Założenie: liniowe narastanie odsetek OTS w trakcie okresu. List emisyjny podaje tylko odsetki w dniu wykupu.
+- Założenie: gdy brakuje stopy potrzebnej do wyceny, używana jest ostatnia znana wcześniejsza, a wycena jest oznaczona jako szacunek.
+- Opłata za wcześniejszy wykup: dla TOS, EDO, ROS i ROD nigdy nie przekracza narosłych odsetek; dla ROR, DOR i COI tylko w pierwszym okresie, a od drugiego jest pełna, więc wypłata może spaść poniżej 100 zł za sztukę. OTS wykupuje się po nominale, a odsetki przepadają.
+- Wcześniejszy wykup jest możliwy po upływie 7 dni od zakupu i najpóźniej 20 dni przed terminem.
+- Podgląd wykupu liczy odsetki do dziś; bank nalicza je jeszcze przez 5 dni roboczych od dyspozycji.
+- Podatek w podglądzie to 19% od zysku po opłacie, razem z dyskontem (100 zł minus cena zakupu), zaokrąglony w górę do grosza od całości. Decyzja użytkownika (2026-12-26): podatek liczy się od całej wypłacanej kwoty, a nie od sztuki; dotyczy to też księgowania w kroku 4.
+
+**Stopy okresów:** wpisuje się pełny procent roczny z marżą. Stopę można poprawić, dopóki okres nie jest rozliczony, ale nie można jej usunąć. Okres musi zaczynać się najpóźniej w następnym miesiącu, a stopa od drugiego okresu nie może być niższa niż marża. Stóp OTS i TOS się nie zmienia.
+
+**Ochrona przed podwójnym zapisem (krok 6):** dotyczy `POST /api/deposits` i `POST /api/bonds`.
+- Klient może wysłać opcjonalny klucz żądania, np. w nagłówku `Idempotency-Key`. Bez klucza wszystko działa jak dotąd.
+- Ten sam klucz i ta sama treść: jeden zapis i jedno pobranie z konta, a kolejna odpowiedź zwraca pierwotnie utworzony obiekt. Tak samo przy dwóch równoczesnych żądaniach.
+- Ten sam klucz i inna treść: odmowa. Nieudane żądanie nie zużywa klucza.
+- Klucz jest zapisywany w tej samej transakcji co zakup, w nowej tabeli z osobnego skryptu SQL. `deposits.sql` się nie zmienia, bo jest już na produkcji.
+- Do ustalenia w kontrakcie: jak długo przechowywać klucze oraz odpowiedź na powtórzone żądanie po usunięciu obligacji (nie może jej po cichu dopisać ponownie).
+
+**API:** `GET /api/bonds`, `POST /api/bonds`, `PUT /api/bonds/{id}/rates`, `POST /api/bonds/{id}/redeem`, `DELETE /api/bonds/{id}`
 
 **Kroki:**
 1. Tabele, zakup i lista obligacji.
 2. Wycena na dziś i wpisywanie oprocentowania okresów.
 3. Wcześniejszy wykup.
 4. Automatyczna wypłata odsetek i wykup w terminie.
+5. Usuwanie błędnie dopisanej obligacji.
+6. Ochrona przed podwójnym zapisem lokat i obligacji.
 
 ## 6. Element 3: akcje
 
@@ -156,7 +192,7 @@ Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2
 
 ## 9. Poza zakresem
 
-Dywidendy, edycja i usuwanie zapisanych operacji, cykliczne zakładanie lokat, zmiany w aplikacji Android i desktopowej.
+Dywidendy, edycja i usuwanie zapisanych operacji (wyjątek: usuwanie błędnie dopisanej obligacji), cykliczne zakładanie lokat, zmiany w aplikacji Android i desktopowej.
 
 ## 10. Ryzyka
 

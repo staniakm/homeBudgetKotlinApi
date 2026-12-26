@@ -69,13 +69,21 @@ class BondScriptTest : IntegrationTest() {
     @ParameterizedTest
     @ValueSource(
         strings = [
-            "account_id", "type", "series", "quantity", "purchase_price", "purchase_date", "maturity_date", "recorded_date"
+            "account_id", "type", "series", "quantity", "purchase_price", "purchase_date", "maturity_date", "recorded_date",
+            "deducted_from_account"
         ]
     )
     fun `should reject bond without required value`(column: String) {
         createAccount()
 
         errorOf { insert("bond", BOND + (column to null)) } shouldBe NOT_NULL_VIOLATION
+    }
+
+    @Test
+    fun `should have no default for deduction from account`() {
+        createAccount()
+
+        errorOf { insert("bond", BOND - "deducted_from_account") } shouldBe NOT_NULL_VIOLATION
     }
 
     @Test
@@ -209,6 +217,7 @@ class BondScriptTest : IntegrationTest() {
             "margin" to null,
             "early_redemption_fee" to BigDecimal("1.00"),
             "recorded_date" to "2026-12-26",
+            "deducted_from_account" to true,
             "closed_date" to null,
             "payout" to null,
             "gross_interest" to null,
@@ -247,6 +256,8 @@ class BondScriptTest : IntegrationTest() {
             case("quantity 1", "quantity" to 1),
             case("price 0.01", "purchase_price" to BigDecimal("0.01")),
             case("price 99.90", "purchase_price" to BigDecimal("99.90")),
+            case("deducted from account", "deducted_from_account" to true),
+            case("not deducted from account", "deducted_from_account" to false),
             case("maturity one day after purchase", "maturity_date" to "2026-12-11"),
             case("recorded on purchase date", "recorded_date" to "2026-12-10"),
             case("margin 0", "type" to "COI", "margin" to 0),

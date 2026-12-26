@@ -120,7 +120,7 @@ class BondControllerTest : IntegrationTest() {
         periods.map { it["number"].asInt() } shouldContainExactly (1..periodCount).toList()
         periods.first()["startDate"].asText() shouldBe "2026-12-26"
         periods.last()["endDate"].asText() shouldBe maturityDate
-        periods.zipWithNext().forEach { (previous, next) -> next["startDate"] shouldBe previous["endDate"] }
+        periods.zipWithNext().forEach { (previous, next) -> next["startDate"].asText() shouldBe previous["endDate"].asText() }
         periods.first()["annualRate"].decimalValue() shouldBeEqualComparingTo BigDecimal("4.40")
         periods.drop(1).forEach { period ->
             if (type in FIXED_RATE_TYPES) {
@@ -280,6 +280,22 @@ class BondControllerTest : IntegrationTest() {
         bond["purchasePrice"].decimalValue() shouldBeEqualComparingTo BigDecimal("99.90")
         bond["nominalValue"].decimalValue() shouldBeEqualComparingTo BigDecimal("300.00")
         balanceOf(1) shouldBeEqualComparingTo BigDecimal("50.00")
+    }
+
+    @ParameterizedTest
+    @CsvSource("true, true", "false, false", "null, true", "missing, true")
+    fun `should store if bond was deducted from account`(deductFromAccount: String, expected: Boolean) {
+        testDataBuilder.account(1, BigDecimal("1000.00"))
+        val request = if (deductFromAccount == "missing") {
+            validRequest("TOS")
+        } else {
+            validRequest("TOS", "deductFromAccount" to deductFromAccount.toBooleanStrictOrNull())
+        }
+
+        postBond(request).statusCode shouldBe HttpStatus.OK
+
+        jdbcTemplate.queryForList("select deducted_from_account from bond", Boolean::class.javaObjectType)
+            .toList() shouldBe listOf(expected)
     }
 
     @Test
@@ -615,7 +631,7 @@ class BondControllerTest : IntegrationTest() {
                     if (expected.isIntegralNumber) actual.isIntegralNumber shouldBe true
                     actual.decimalValue() shouldBeEqualComparingTo expected.decimalValue()
                 }
-                else -> actual shouldBe expected
+                else -> actual.toString() shouldBe expected.toString()
             }
         }
     }

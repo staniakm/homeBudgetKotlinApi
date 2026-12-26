@@ -1,13 +1,17 @@
 package com.example.demo.service
 
 import com.example.demo.entity.Bond
+import com.example.demo.entity.BondDetails
+import com.example.demo.entity.BondRate
 import com.example.demo.entity.BondType
 import com.example.demo.entity.CreateBondRequest
+import com.example.demo.entity.UpdateBondRatesRequest
 import com.example.demo.repository.AccountRepository
 import com.example.demo.repository.BondRepository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.math.BigDecimal
+import java.time.YearMonth
 
 private val MAX_QUANTITY = BigDecimal("1000000")
 private val NOMINAL_PRICE = BigDecimal("100.00")
@@ -21,11 +25,29 @@ class BondService(
 
     fun findAll(): List<Bond> = bondRepository.findAll()
 
+    fun withValuation(bond: Bond): BondDetails = BondDetails(
+        id = bond.id,
+        accountId = bond.accountId,
+        type = bond.type,
+        series = bond.series,
+        quantity = bond.quantity,
+        purchasePrice = bond.purchasePrice,
+        nominalValue = bond.nominalValue,
+        purchaseDate = bond.purchaseDate,
+        maturityDate = bond.maturityDate,
+        recordedDate = bond.recordedDate,
+        margin = bond.margin,
+        earlyRedemptionFee = bond.earlyRedemptionFee,
+        periods = bond.periods,
+        valuation = BondValuationCalculator.calculate(bond, clock.getDate())
+    )
+
     @Transactional(transactionManager = "transactionManager")
     fun create(request: CreateBondRequest): Bond {
         val today = clock.getDate()
         val purchaseDate = request.purchaseDate ?: today
         val purchasePrice = request.purchasePrice ?: NOMINAL_PRICE
+        val deductFromAccount = request.deductFromAccount ?: true
 
         require(request.quantity >= BigDecimal.ONE && request.quantity <= MAX_QUANTITY && request.quantity.hasMaxDecimals(0)) {
             "Quantity must be a whole number between 1 and $MAX_QUANTITY"
@@ -42,7 +64,7 @@ class BondService(
         val maturityDate = BondTerm.maturityDate(request.type, purchaseDate)
         require(maturityDate > today) { "Bond has already matured" }
 
-        if (request.deductFromAccount ?: true) {
+        if (deductFromAccount) {
             require(accountRepository.withdrawAvailable(request.accountId, request.quantity * purchasePrice)) {
                 "Account does not exist or has insufficient funds"
             }
@@ -61,9 +83,51 @@ class BondService(
             recordedDate = today,
             margin = request.margin,
             earlyRedemptionFee = request.earlyRedemptionFee,
+            deductedFromAccount = deductFromAccount,
             periods = BondTerm.periods(request.type, purchaseDate, request.firstPeriodRate)
         )
         return checkNotNull(bondRepository.findById(id)) { "Created bond not found" }
+    }
+
+    @Transactional(transactionManager = "transactionManager")
+    fun updateRates(id: Long, request: UpdateBondRatesRequest): Bond {
+        val rates = request.rates
+        require(rates.isNotEmpty()) { "At least one rate is required" }
+        require(rates.distinctBy { it.number }.size == rates.size) { "Each period can be given only once" }
+        require(rates.all { it.annualRate.isPercent() && it.annualRate.hasMaxDecimals(4) }) {
+            "Annual rate must be between 0 and 100, with up to 4 decimal places"
+        }
+
+        val bond = requireNotNull(bondRepository.findActiveForUpdate(id)) { "Bond does not exist or is already redeemed" }
+        validateRates(bond, rates)
+
+        // A failed update throws and rolls back the rates saved before it.
+        rates.forEach {
+            require(bondRepository.updateRate(id, it.number, it.annualRate)) { "Period ${it.number} is already settled" }
+        }
+        return checkNotNull(bondRepository.findById(id)) { "Updated bond not found" }
+    }
+
+    // Each rule is checked for all rates before the next one, so the first broken rule decides about the message.
+    private fun validateRates(bond: Bond, rates: List<BondRate>) {
+        require(bond.type.variableRate) { "Rates cannot be changed for ${bond.type}" }
+
+        val periods = bond.periods.associateBy { it.number }
+        rates.forEach { require(it.number in periods) { "Period ${it.number} does not exist" } }
+
+        val lastKnownMonth = YearMonth.from(clock.getDate()).plusMonths(1)
+        rates.forEach {
+            require(YearMonth.from(periods.getValue(it.number).startDate) <= lastKnownMonth) {
+                "Rate of period ${it.number} is not known yet"
+            }
+        }
+
+        val margin = checkNotNull(bond.margin) { "Variable rate bond has no margin" }
+        rates.forEach {
+            require(it.number == 1 || it.annualRate >= margin) {
+                "Rate of period ${it.number} cannot be lower than the margin"
+            }
+        }
     }
 
     private fun validateMargin(type: BondType, margin: BigDecimal?) {
