@@ -37,6 +37,12 @@ class DepositRepository(private val helper: RepositoryHelper) {
     fun findById(id: Long): Deposit? =
         helper.jdbcQueryGetFirst(SqlQueries.GET_DEPOSIT_BY_ID, { setLong(1, id) }, depositMapper)
 
+    fun findDue(date: LocalDate): List<Deposit> =
+        helper.jdbcQueryGetList(SqlQueries.GET_DUE_DEPOSITS, { setDate(1, Date.valueOf(date)) }, depositMapper)
+
+    fun findActiveForUpdate(id: Long): Deposit? =
+        helper.jdbcQueryGetFirst(SqlQueries.GET_ACTIVE_DEPOSIT_FOR_UPDATE, { setLong(1, id) }, depositMapper)
+
     fun findClosed(): List<ClosedDeposit> =
         helper.jdbcQueryGetList(SqlQueries.GET_CLOSED_DEPOSITS, {}, closedDepositMapper)
 

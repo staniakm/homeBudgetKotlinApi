@@ -40,6 +40,9 @@ Status: do akceptacji. Realizacja zaczyna się po zatwierdzeniu.
 - Odsetki = kwota × stopa × liczba dni / 365.
 - Koniec bez przedłużenia: kapitał i odsetki netto wracają na konto.
 - Koniec z przedłużeniem: powstaje nowa lokata na ten sam okres i procent, powiększona o odsetki netto.
+  - odsetki z przedłużenia nie są zapisywane jako przychód konta,
+  - gdy lokata trwa pełne miesiące, nowa trwa tyle samo miesięcy; w pozostałych przypadkach tyle samo dni.
+- Zaległe rozliczenia (po przestoju aplikacji) są nadrabiane z właściwymi datami końca, także kilka przedłużeń z rzędu.
 - Zerwanie przed czasem: wraca kapitał i zachowana część odsetek netto. Można podać rzeczywiste odsetki brutto i podatek z banku.
 - Lista lokat pokazuje tylko aktywne. Zakończone, z faktycznymi odsetkami i podatkiem, są na osobnej liście.
 - Dla każdej aktywnej lokaty lista pokazuje zysk przy zerwaniu dzisiaj obok zysku na koniec okresu:

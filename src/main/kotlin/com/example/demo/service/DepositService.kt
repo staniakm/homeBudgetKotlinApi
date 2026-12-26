@@ -12,6 +12,7 @@ import com.example.demo.repository.DepositRepository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.math.BigDecimal
+import java.time.LocalDate
 
 private val MAX_AMOUNT = BigDecimal("9999999999999.99")
 private val MAX_PERCENT = BigDecimal("100")
@@ -90,17 +91,7 @@ class DepositService(
 
         // The conditional updates decide; a failed one throws and rolls back the whole close.
         require(depositRepository.close(id, today, grossInterest, tax)) { "Deposit is already closed" }
-        require(accountRepository.creditMoney(deposit.accountId, deposit.amount)) { "Account does not exist" }
-        if (netInterest > BigDecimal.ZERO) {
-            accountRepository.addIncome(
-                AccountIncomeRequest(
-                    accountId = deposit.accountId,
-                    value = netInterest,
-                    date = today,
-                    incomeDescription = "Odsetki: ${deposit.name}".take(MAX_INCOME_DESCRIPTION_LENGTH)
-                )
-            )
-        }
+        payOut(deposit, netInterest, today)
 
         return ClosedDeposit(
             id = deposit.id,
@@ -116,6 +107,47 @@ class DepositService(
             netInterest = netInterest,
             payout = deposit.amount + netInterest
         )
+    }
+
+    fun findDue(): List<Deposit> = depositRepository.findDue(clock.getDate())
+
+    @Transactional(transactionManager = "transactionManager")
+    fun settle(id: Long): Deposit? {
+        val today = clock.getDate()
+        val deposit = depositRepository.findActiveForUpdate(id)?.takeIf { it.endDate <= today } ?: return null
+        val profit = DepositProfitCalculator.calculate(deposit, today).atMaturity
+
+        require(depositRepository.close(id, deposit.endDate, profit.grossInterest, profit.tax)) { "Deposit is already closed" }
+        if (!deposit.autoRenew) {
+            payOut(deposit, profit.netInterest, deposit.endDate)
+            return null
+        }
+
+        val renewedId = depositRepository.create(
+            name = deposit.name,
+            accountId = deposit.accountId,
+            amount = profit.payout,
+            annualRate = deposit.annualRate,
+            startDate = deposit.endDate,
+            endDate = DepositTerm.renewedEndDate(deposit.startDate, deposit.endDate),
+            autoRenew = true,
+            earlyCloseInterestPercent = deposit.earlyCloseInterestPercent
+        )
+        return checkNotNull(depositRepository.findById(renewedId)) { "Renewed deposit not found" }
+    }
+
+    private fun payOut(deposit: Deposit, netInterest: BigDecimal, date: LocalDate) {
+        require(accountRepository.creditMoney(deposit.accountId, deposit.amount)) { "Account does not exist" }
+        if (netInterest > BigDecimal.ZERO) {
+            accountRepository.addIncome(
+                AccountIncomeRequest(
+                    accountId = deposit.accountId,
+                    value = netInterest,
+                    date = date,
+                    incomeDescription = "Odsetki: ${deposit.name}".take(MAX_INCOME_DESCRIPTION_LENGTH)
+                )
+            )
+        }
     }
 
     private fun validateInterest(request: CloseDepositRequest) {

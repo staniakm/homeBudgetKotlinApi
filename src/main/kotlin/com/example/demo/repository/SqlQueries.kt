@@ -61,6 +61,8 @@ object SqlQueries {
     val CREATE_DEPOSIT: () -> String = { createDeposit() }
     val GET_DEPOSITS: () -> String = { getDeposits() }
     val GET_DEPOSIT_BY_ID: () -> String = { getDepositById() }
+    val GET_DUE_DEPOSITS: () -> String = { getDueDeposits() }
+    val GET_ACTIVE_DEPOSIT_FOR_UPDATE: () -> String = { getActiveDepositForUpdate() }
     val GET_CLOSED_DEPOSITS: () -> String = { getClosedDeposits() }
     val UPDATE_DEPOSIT_AUTO_RENEW: () -> String = { updateDepositAutoRenew() }
     val CLOSE_DEPOSIT: () -> String = { closeDeposit() }
@@ -104,6 +106,16 @@ object SqlQueries {
     private fun getDepositById() = """
         select id, name, account_id, principal as amount, annual_rate, start_date, end_date, auto_renew, early_close_interest_percent
         from deposit where id = ?
+    """.trimIndent()
+
+    private fun getDueDeposits() = """
+        select id, name, account_id, principal as amount, annual_rate, start_date, end_date, auto_renew, early_close_interest_percent
+        from deposit where closed_date is null and end_date <= ? order by end_date, id
+    """.trimIndent()
+
+    private fun getActiveDepositForUpdate() = """
+        select id, name, account_id, principal as amount, annual_rate, start_date, end_date, auto_renew, early_close_interest_percent
+        from deposit where id = ? and closed_date is null for update
     """.trimIndent()
 
     private fun getClosedDeposits() = """
