@@ -7,6 +7,7 @@ import com.example.demo.entity.depositMapper
 import org.springframework.stereotype.Repository
 import java.math.BigDecimal
 import java.sql.Date
+import java.sql.Types
 import java.time.LocalDate
 
 @Repository
@@ -20,7 +21,8 @@ class DepositRepository(private val helper: RepositoryHelper) {
         startDate: LocalDate,
         endDate: LocalDate,
         autoRenew: Boolean,
-        earlyCloseInterestPercent: BigDecimal
+        earlyCloseInterestPercent: BigDecimal,
+        renewedFromId: Long? = null
     ): Long = helper.insertWithReturnKeyJdbc(SqlQueries.CREATE_DEPOSIT) {
         setString(1, name)
         setInt(2, accountId)
@@ -30,6 +32,7 @@ class DepositRepository(private val helper: RepositoryHelper) {
         setDate(6, Date.valueOf(endDate))
         setBoolean(7, autoRenew)
         setBigDecimal(8, earlyCloseInterestPercent)
+        setObject(9, renewedFromId, Types.BIGINT)
     }!!
 
     fun findAll(): List<Deposit> = helper.jdbcQueryGetList(SqlQueries.GET_DEPOSITS, {}, depositMapper)

@@ -67,7 +67,8 @@ data class ClosedDeposit(
     val grossInterest: BigDecimal,
     val tax: BigDecimal,
     val netInterest: BigDecimal,
-    val payout: BigDecimal
+    val payout: BigDecimal,
+    val renewedDepositId: Long? = null
 )
 
 val closedDepositMapper: (row: ResultSet, _: Any?) -> ClosedDeposit = { row, _ ->
@@ -83,7 +84,8 @@ val closedDepositMapper: (row: ResultSet, _: Any?) -> ClosedDeposit = { row, _ -
         row.getBigDecimal("gross_interest") as BigDecimal,
         row.getBigDecimal("tax") as BigDecimal,
         row.getBigDecimal("net_interest") as BigDecimal,
-        row.getBigDecimal("payout") as BigDecimal
+        row.getBigDecimal("payout") as BigDecimal,
+        row.getObject("renewed_deposit_id", Long::class.javaObjectType)
     )
 }
 

@@ -286,7 +286,7 @@ class DepositCloseControllerTest : IntegrationTest() {
         val deposit = ObjectMapper().readTree(response.body!!).single()
         deposit.fieldNames().asSequence().toList() shouldContainExactlyInAnyOrder listOf(
             "id", "name", "accountId", "amount", "annualRate", "startDate", "endDate",
-            "closedDate", "grossInterest", "tax", "netInterest", "payout"
+            "closedDate", "grossInterest", "tax", "netInterest", "payout", "renewedDepositId"
         )
     }
 

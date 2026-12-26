@@ -131,7 +131,8 @@ class DepositService(
             startDate = deposit.endDate,
             endDate = DepositTerm.renewedEndDate(deposit.startDate, deposit.endDate),
             autoRenew = true,
-            earlyCloseInterestPercent = deposit.earlyCloseInterestPercent
+            earlyCloseInterestPercent = deposit.earlyCloseInterestPercent,
+            renewedFromId = deposit.id
         )
         return checkNotNull(depositRepository.findById(renewedId)) { "Renewed deposit not found" }
     }

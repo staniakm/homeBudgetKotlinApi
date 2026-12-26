@@ -16,6 +16,8 @@ CREATE TABLE public.deposit
     closed_date                  date           NULL,
     gross_interest               numeric(15, 2) NULL CHECK (gross_interest >= 0),
     tax                          numeric(15, 2) NULL CHECK (tax >= 0),
+    -- Set on a deposit created by automatic renewal; unique, so one deposit cannot be renewed twice.
+    renewed_from_id              bigint         NULL UNIQUE REFERENCES public.deposit (id),
     CHECK (end_date > start_date),
     CHECK (tax <= gross_interest),
     -- An active deposit has none of the closing values, a closed one has all of them.

@@ -264,7 +264,7 @@ class DepositServiceSettleTest {
         )
     }
 
-    /** Exactly one closing and one new deposit on the same conditions, with the account untouched. */
+    /** Exactly one closing and one new deposit on the same conditions, linked to the old one, with the account untouched. */
     private fun shouldHaveRenewed(date: String, gross: String, tax: String, newAmount: String, newEnd: String) {
         val endDate = LocalDate.parse(date)
 
@@ -272,7 +272,8 @@ class DepositServiceSettleTest {
             listOf("close", depositId, endDate, normalized(gross), normalized(tax)),
             listOf(
                 "create", deposit.name, accountId, normalized(newAmount), deposit.annualRate.normalized(),
-                endDate, LocalDate.parse(newEnd), true, deposit.earlyCloseInterestPercent.normalized()
+                endDate, LocalDate.parse(newEnd), true, deposit.earlyCloseInterestPercent.normalized(),
+                depositId
             )
         )
         writes(accountRepository) shouldBe emptyList()

@@ -94,8 +94,8 @@ object SqlQueries {
     """.trimIndent()
 
     private fun createDeposit() = """
-        insert into deposit (name, account_id, principal, annual_rate, start_date, end_date, auto_renew, early_close_interest_percent)
-        values (?,?,?,?,?,?,?,?) returning id
+        insert into deposit (name, account_id, principal, annual_rate, start_date, end_date, auto_renew, early_close_interest_percent, renewed_from_id)
+        values (?,?,?,?,?,?,?,?,?) returning id
     """.trimIndent()
 
     private fun getDeposits() = """
@@ -119,9 +119,10 @@ object SqlQueries {
     """.trimIndent()
 
     private fun getClosedDeposits() = """
-        select id, name, account_id, principal as amount, annual_rate, start_date, end_date, closed_date, gross_interest, tax,
-            gross_interest - tax as net_interest, principal + gross_interest - tax as payout
-        from deposit where closed_date is not null order by closed_date desc, id desc
+        select d.id, d.name, d.account_id, d.principal as amount, d.annual_rate, d.start_date, d.end_date, d.closed_date, d.gross_interest, d.tax,
+            d.gross_interest - d.tax as net_interest, d.principal + d.gross_interest - d.tax as payout, successor.id as renewed_deposit_id
+        from deposit d left join deposit successor on successor.renewed_from_id = d.id
+        where d.closed_date is not null order by d.closed_date desc, d.id desc
     """.trimIndent()
 
     private fun updateDepositAutoRenew() = """
