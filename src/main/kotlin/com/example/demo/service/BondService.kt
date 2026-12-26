@@ -48,15 +48,18 @@ class BondService(
         val purchaseDate = request.purchaseDate ?: today
         val purchasePrice = request.purchasePrice ?: NOMINAL_PRICE
         val deductFromAccount = request.deductFromAccount ?: true
+        val firstPeriodRate = request.firstPeriodRate.withPlainZero()
+        val margin = request.margin?.withPlainZero()
+        val earlyRedemptionFee = request.earlyRedemptionFee?.withPlainZero()
 
         require(request.quantity >= BigDecimal.ONE && request.quantity <= MAX_QUANTITY && request.quantity.hasMaxDecimals(0)) {
             "Quantity must be a whole number between 1 and $MAX_QUANTITY"
         }
-        require(request.firstPeriodRate.isPercent() && request.firstPeriodRate.hasMaxDecimals(4)) {
+        require(firstPeriodRate.isPercent() && firstPeriodRate.hasMaxDecimals(4)) {
             "First period rate must be between 0 and 100, with up to 4 decimal places"
         }
-        validateMargin(request.type, request.margin)
-        validateEarlyRedemptionFee(request.type, request.earlyRedemptionFee)
+        validateMargin(request.type, margin)
+        validateEarlyRedemptionFee(request.type, earlyRedemptionFee)
         require(purchasePrice > BigDecimal.ZERO && purchasePrice <= NOMINAL_PRICE && purchasePrice.hasMaxDecimals(2)) {
             "Purchase price must be greater than 0 and at most 100, with up to 2 decimal places"
         }
@@ -81,17 +84,17 @@ class BondService(
             purchaseDate = purchaseDate,
             maturityDate = maturityDate,
             recordedDate = today,
-            margin = request.margin,
-            earlyRedemptionFee = request.earlyRedemptionFee,
+            margin = margin,
+            earlyRedemptionFee = earlyRedemptionFee,
             deductedFromAccount = deductFromAccount,
-            periods = BondTerm.periods(request.type, purchaseDate, request.firstPeriodRate)
+            periods = BondTerm.periods(request.type, purchaseDate, firstPeriodRate)
         )
         return checkNotNull(bondRepository.findById(id)) { "Created bond not found" }
     }
 
     @Transactional(transactionManager = "transactionManager")
     fun updateRates(id: Long, request: UpdateBondRatesRequest): Bond {
-        val rates = request.rates
+        val rates = request.rates.map { it.copy(annualRate = it.annualRate.withPlainZero()) }
         require(rates.isNotEmpty()) { "At least one rate is required" }
         require(rates.distinctBy { it.number }.size == rates.size) { "Each period can be given only once" }
         require(rates.all { it.annualRate.isPercent() && it.annualRate.hasMaxDecimals(4) }) {

@@ -1,6 +1,6 @@
 # Specyfikacja: lokaty, obligacje, akcje, IKE/IKZE, cykliczne zakupy
 
-Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2026-12-26). Element 2 (obligacje) w toku: kroki 1-2 gotowe, następny krok 3. Odbiór po kroku 6.
+Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2026-12-26). Element 2 (obligacje) w toku: kroki 1-2 gotowe, następny krok 3. Odbiór po kroku 7.
 
 ## 1. Zasady pracy
 
@@ -122,6 +122,15 @@ Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2
 - Klucz jest zapisywany w tej samej transakcji co zakup, w nowej tabeli z osobnego skryptu SQL. `deposits.sql` się nie zmienia, bo jest już na produkcji.
 - Do ustalenia w kontrakcie: jak długo przechowywać klucze oraz odpowiedź na powtórzone żądanie po usunięciu obligacji (nie może jej po cichu dopisać ponownie).
 
+**Automatyczne pobieranie oprocentowania (krok 7):** dotyczy wszystkich typów zmiennych: ROR i DOR (stopa referencyjna NBP + marża) oraz COI, EDO, ROS i ROD (inflacja + marża).
+- Aplikacja sama uzupełnia brakujące stopy okresów, gdy wartość zostanie ogłoszona. Nie nadpisuje wpisu ręcznego i nie zmienia okresu rozliczonego.
+- Awaria lub zmiana formatu źródła nie blokuje aplikacji i niczego nie wpisuje: stopa zostaje pusta, a wycena jest szacunkiem. Podejrzana wartość jest odrzucana.
+- Wpis ręczny zostaje jako zabezpieczenie, najlepiej raz dla całej serii.
+- Widać, czy stopa została wpisana ręcznie, czy pobrana.
+- Do źródeł wysyłane jest tylko zapytanie o dane publiczne, bez informacji o użytkowniku i jego obligacjach.
+- Źródła danych i zasady ich użycia ustalimy w kontrakcie tego kroku.
+- Gdy stopa pojawi się po dacie wypłaty, zaległa wypłata jest księgowana raz, z właściwą datą (krok 4).
+
 **API:** `GET /api/bonds`, `POST /api/bonds`, `PUT /api/bonds/{id}/rates`, `POST /api/bonds/{id}/redeem`, `DELETE /api/bonds/{id}`
 
 **Kroki:**
@@ -131,6 +140,7 @@ Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2
 4. Automatyczna wypłata odsetek i wykup w terminie.
 5. Usuwanie błędnie dopisanej obligacji.
 6. Ochrona przed podwójnym zapisem lokat i obligacji.
+7. Automatyczne pobieranie oprocentowania okresów.
 
 ## 6. Element 3: akcje
 

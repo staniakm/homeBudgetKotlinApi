@@ -1,5 +1,6 @@
 package com.example.demo.entity
 
+import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonSetter
 import com.fasterxml.jackson.annotation.Nulls
 import java.math.BigDecimal
@@ -20,7 +21,14 @@ enum class BondType(
     COI(4, 12, true, false),
     EDO(10, 12, true, true),
     ROS(6, 12, true, true),
-    ROD(12, 12, true, true)
+    ROD(12, 12, true, true);
+
+    companion object {
+        // By default Jackson also accepts a number, as a position in this list.
+        @JvmStatic
+        @JsonCreator
+        fun fromName(name: String): BondType = valueOf(name)
+    }
 }
 
 data class BondPeriod(

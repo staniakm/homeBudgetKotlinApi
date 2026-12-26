@@ -34,13 +34,14 @@ class DepositService(
     fun create(request: CreateDepositRequest): Deposit {
         val today = clock.getDate()
         val startDate = request.startDate ?: today
-        val earlyCloseInterestPercent = request.earlyCloseInterestPercent ?: BigDecimal.ZERO
+        val annualRate = request.annualRate.withPlainZero()
+        val earlyCloseInterestPercent = (request.earlyCloseInterestPercent ?: BigDecimal.ZERO).withPlainZero()
 
         require(request.name.isNotBlank() && request.name.length <= 100) { "Name must have 1 to 100 characters" }
         require(request.amount > BigDecimal.ZERO && request.amount <= MAX_AMOUNT && request.amount.hasMaxDecimals(2)) {
             "Amount must be positive, at most $MAX_AMOUNT, with up to 2 decimal places"
         }
-        require(request.annualRate.isPercent() && request.annualRate.hasMaxDecimals(4)) {
+        require(annualRate.isPercent() && annualRate.hasMaxDecimals(4)) {
             "Annual rate must be between 0 and 100, with up to 4 decimal places"
         }
         require(earlyCloseInterestPercent.isPercent() && earlyCloseInterestPercent.hasMaxDecimals(2)) {
@@ -62,7 +63,7 @@ class DepositService(
             name = request.name,
             accountId = request.accountId,
             amount = request.amount,
-            annualRate = request.annualRate,
+            annualRate = annualRate,
             startDate = startDate,
             endDate = request.endDate,
             autoRenew = request.autoRenew ?: false,
@@ -84,8 +85,8 @@ class DepositService(
         val deposit = requireNotNull(depositRepository.findById(id)) { "Deposit does not exist" }
 
         val calculated = DepositProfitCalculator.calculate(deposit, today).ifClosedToday
-        val grossInterest = request.grossInterest?.setScale(2) ?: calculated.grossInterest
-        val tax = request.tax?.setScale(2) ?: DepositProfitCalculator.taxOn(grossInterest)
+        val grossInterest = request.grossInterest?.withPlainZero()?.setScale(2) ?: calculated.grossInterest
+        val tax = request.tax?.withPlainZero()?.setScale(2) ?: DepositProfitCalculator.taxOn(grossInterest)
         val netInterest = grossInterest - tax
 
         // The conditional updates decide; a failed one throws and rolls back the whole close.
