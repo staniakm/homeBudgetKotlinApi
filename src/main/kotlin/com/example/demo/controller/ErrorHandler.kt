@@ -1,6 +1,7 @@
 package com.example.demo.controller
 
 import jakarta.servlet.http.HttpServletRequest
+import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
@@ -11,6 +12,7 @@ import java.time.Instant
 
 @RestControllerAdvice
 class ErrorHandler {
+    private val logger = LoggerFactory.getLogger(ErrorHandler::class.java)
 
     @ExceptionHandler(IllegalArgumentException::class)
     fun handleIllegalArgument(ex: IllegalArgumentException, request: HttpServletRequest): ResponseEntity<ApiErrorResponse> {
@@ -35,6 +37,8 @@ class ErrorHandler {
 
     @ExceptionHandler(Exception::class)
     fun handleGeneric(ex: Exception, request: HttpServletRequest): ResponseEntity<ApiErrorResponse> {
+        // No body, query string or headers here: they may hold private data.
+        logger.error("Unexpected error in {} {}", request.method, request.requestURI, ex)
         return errorResponse(HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected error", request.requestURI)
     }
 
