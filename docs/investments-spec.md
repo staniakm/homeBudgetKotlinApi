@@ -25,7 +25,7 @@ Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2
 
 ## 3. Wspólne reguły
 
-- Operacja, na którą brakuje środków, jest odrzucana (400), a saldo się nie zmienia.
+- Operacja, na którą brakuje środków, jest odrzucana (400), a saldo się nie zmienia. Jedyny wyjątek: korekta po wykupie obligacji wpisanym z opóźnieniem (sekcja 5).
 - Zmiana salda i zapis operacji są w jednej transakcji. Ponowne uruchomienie rozliczenia niczego nie księguje drugi raz.
 - `deductFromAccount=false` pozwala dopisać coś, co już posiadasz, bez pomniejszania salda.
 - Odsetki netto trafiają do przychodów konta. Zwrot kapitału zmienia tylko saldo i nie jest przychodem.
@@ -91,6 +91,24 @@ Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2
   - ponowne usunięcie niczego nie oddaje drugi raz.
 - Podgląd wcześniejszego wykupu pomniejsza odsetki o opłatę.
 - Wcześniejszy wykup wymaga podania ceny za sztukę, która faktycznie wpływa na konto: z odsetkami, po opłacie i po podatku (np. 100,81 zł, ale też 99,50 zł). Na konto wpływa cena × liczba sztuk i nic więcej nie jest odejmowane.
+- Można wykupić dowolną liczbę sztuk, także część zakupu, w kilku wykupach (decyzja użytkownika, 2026-12-26). Wycena i odsetki liczą się od pozostałych sztuk, a obligacja znika z aktywnych po wykupie wszystkich. Zysk (wpływ minus cena zakupu wykupionych sztuk) jest przychodem, a strata tylko zmniejsza wpływ na konto.
+- Wykup wpisuje się z datą wpływu pieniędzy, nie dyspozycji.
+
+**Wykup a wypłata odsetek** (decyzje użytkownika, 2026-12-26):
+- Dzień wypłaty odsetek okresu to jego koniec, a gdy wypada w dzień wolny, najbliższy następny dzień roboczy. Dni wolne: soboty, niedziele i święta z ustawy o dniach wolnych od pracy (Dz.U. 2025 poz. 296); 24 grudnia dopiero od 1 lutego 2025 r. (Dz.U. 2024 poz. 1965).
+- ROR, DOR i COI: jeśli pieniądze z wykupu wpłynęły najpóźniej w dniu wypłaty odsetek, odsetki są już w cenie. Jeśli później, są wypłacane osobno, także za wykupione sztuki. Wynika to z dnia ustalenia praw w listach emisyjnych, przy założeniu wpływu szóstego dnia roboczego po dyspozycji. Znane ryzyko: spóźniony przelew policzy odsetki dwa razy.
+- Wykup wpisany po tym, jak aplikacja sama zaksięgowała odsetki lub wykup w terminie, koryguje te wypłaty w tej samej transakcji (krok 4).
+- Korekta przechodzi także przy braku środków, więc saldo może spaść poniżej zera. Dotyczy to tylko tej korekty.
+- Korekta zmienia pierwotny wpis przychodu i zachowuje jego datę.
+
+**Wymagania dla kroku 4** (automatyczne wypłaty i korekta wykupu wpisanego z opóźnieniem):
+- Odsetki okresu liczą się od sztuk kupionych minus wykupione z datą wpływu najpóźniej w dniu wypłaty.
+- Rozliczane są także obligacje już zamknięte, jeśli mają nierozliczony okres z należnymi odsetkami.
+- Wykup z datą przed terminem można wpisać także po automatycznym wykupie w terminie: ten automatyczny nie zmniejsza wtedy liczby pozostałych sztuk, tylko jest przeliczany lub wycofywany.
+- Korekta przelicza odsetki od nowa dla właściwej liczby sztuk (nie odejmuje proporcjonalnie). Gdy należy się 0, wpis przychodu jest usuwany. Każda automatyczna wypłata musi więc pamiętać swój wpis przychodu.
+- Korekta powstaje w tym samym commicie co automatyczne wypłaty.
+- Przykład 1: ROR 100 szt., 4,00%, zakup 2026-10-15, zaksięgowane odsetki z 2026-12-15: 26,73 netto. Dnia 12-20 wpisany wykup 40 szt. po 99,70 z datą 12-10: wpływ 3988,00; odsetki 26,73 → 16,03 (korekta -10,70); saldo łącznie +3977,30.
+- Przykład 2: TOS 10 szt. po 100, 4,40%, automatyczny wykup w terminie: brutto 137,90, podatek 26,21, na konto 1111,69. Potem wpisany wcześniejszy wykup 4 szt. po 109,00: wpływ 436,00, przychód 36,00. Pozostałe 6 szt.: brutto 82,74, podatek 15,73, na konto 667,01, przychód 111,69 → 67,01. Saldo łącznie -8,68; przy 5,00 na koncie schodzi do -3,68.
 
 **Wycena na dziś** (liczona na żywo, niezapisywana; wzory z listów emisyjnych z 2026 r.):
 - Wartość jednej sztuki jest zaokrąglana do grosza (połówka w górę), a potem mnożona przez liczbę sztuk. `r` to stopa okresu, `a` liczba dni od początku okresu do dziś (bez dziś), `D` rzeczywista liczba dni okresu.
@@ -115,7 +133,7 @@ Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2
 
 **Stopy okresów:** wpisuje się pełny procent roczny z marżą. Stopę można poprawić, dopóki okres nie jest rozliczony, ale nie można jej usunąć. Okres musi zaczynać się najpóźniej w następnym miesiącu, a stopa od drugiego okresu nie może być niższa niż marża. Stóp OTS i TOS się nie zmienia.
 
-**Ochrona przed podwójnym zapisem (krok 6):** dotyczy `POST /api/deposits` i `POST /api/bonds`.
+**Ochrona przed podwójnym zapisem (krok 6):** dotyczy `POST /api/deposits`, `POST /api/bonds` i `POST /api/bonds/{id}/redeem` (powtórzony wykup części sztuk mógłby zapisać się drugi raz).
 - Klient może wysłać opcjonalny klucz żądania, np. w nagłówku `Idempotency-Key`. Bez klucza wszystko działa jak dotąd.
 - Ten sam klucz i ta sama treść: jeden zapis i jedno pobranie z konta, a kolejna odpowiedź zwraca pierwotnie utworzony obiekt. Tak samo przy dwóch równoczesnych żądaniach.
 - Ten sam klucz i inna treść: odmowa. Nieudane żądanie nie zużywa klucza.
@@ -131,7 +149,7 @@ Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2
 - Źródła danych i zasady ich użycia ustalimy w kontrakcie tego kroku.
 - Gdy stopa pojawi się po dacie wypłaty, zaległa wypłata jest księgowana raz, z właściwą datą (krok 4).
 
-**API:** `GET /api/bonds`, `POST /api/bonds`, `PUT /api/bonds/{id}/rates`, `POST /api/bonds/{id}/redeem`, `DELETE /api/bonds/{id}`
+**API:** `GET /api/bonds`, `POST /api/bonds`, `PUT /api/bonds/{id}/rates`, `POST /api/bonds/{id}/redeem`, `GET /api/bonds/closed`, `DELETE /api/bonds/{id}`
 
 **Kroki:**
 1. Tabele, zakup i lista obligacji.
@@ -202,7 +220,7 @@ Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2
 
 ## 9. Poza zakresem
 
-Dywidendy, edycja i usuwanie zapisanych operacji (wyjątek: usuwanie błędnie dopisanej obligacji), cykliczne zakładanie lokat, zmiany w aplikacji Android i desktopowej.
+Dywidendy, edycja i usuwanie zapisanych operacji (wyjątek: usuwanie błędnie dopisanej obligacji), cykliczne zakładanie lokat, zmiany w aplikacji desktopowej.
 
 ## 10. Ryzyka
 

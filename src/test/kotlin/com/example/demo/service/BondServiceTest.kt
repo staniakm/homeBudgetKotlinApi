@@ -462,6 +462,74 @@ class BondServiceTest {
         mockingDetails(bondRepository).invocations.size shouldBe 0
     }
 
+    // Example 1 of the step 3 contract: 50 bought, 20 of them redeemed.
+    @Test
+    fun `should value only remaining bonds`() {
+        val edo = bond().copy(
+            type = BondType.EDO,
+            quantity = 30,
+            purchasePrice = BigDecimal("99.90"),
+            nominalValue = BigDecimal("3000.00"),
+            purchaseDate = LocalDate.of(2024, 8, 20),
+            maturityDate = LocalDate.of(2034, 8, 20),
+            margin = BigDecimal("1.50"),
+            earlyRedemptionFee = BigDecimal("2.00"),
+            periods = (1..10).map { number ->
+                BondPeriod(
+                    number = number,
+                    startDate = LocalDate.of(2023 + number, 8, 20),
+                    endDate = LocalDate.of(2024 + number, 8, 20),
+                    annualRate = listOf("6.80", "6.20", "4.90").getOrNull(number - 1)?.let { BigDecimal(it) }
+                )
+            },
+            purchasedQuantity = 50
+        )
+
+        val details = service.withValuation(edo)
+
+        details.quantity shouldBe 30
+        details.nominalValue shouldBe BigDecimal("3000.00")
+        details.purchasedQuantity shouldBe 50
+        details.valuation shouldBe BondValuation(
+            date = today,
+            accruedInterest = BigDecimal("461.10"), // 30 x 15.37
+            currentValue = BigDecimal("3461.10"),
+            estimated = false,
+            ifRedeemedToday = BondRedemption(
+                available = true,
+                deduction = BigDecimal("60.00"),
+                grossProfit = BigDecimal("404.10"), // 30 x (115.37 - 2.00 - 99.90)
+                tax = BigDecimal("76.78"),          // 76.779
+                netProfit = BigDecimal("327.32"),
+                payout = BigDecimal("3324.32")
+            )
+        )
+    }
+
+    // Periods of the ROR bond end on the 15th day of each month.
+    @Test
+    fun `should add payment dates to periods of bond paying interest out`() {
+        val ror = ror()
+
+        val details = service.withValuation(ror)
+
+        details.periods.map { it.paymentDate } shouldBe listOf(
+            "2026-11-16", // Sunday
+            "2026-12-15", "2027-01-15", "2027-02-15", "2027-03-15", "2027-04-15",
+            "2027-05-17", // Saturday
+            "2027-06-15", "2027-07-15",
+            "2027-08-16", // Sunday and a holiday
+            "2027-09-15", "2027-10-15"
+        ).map { LocalDate.parse(it) }
+        details.periods.map { it.copy(paymentDate = null) } shouldBe ror.periods
+    }
+
+    @Test
+    fun `should not add payment dates to periods of bond paying interest at redemption`() {
+        service.withValuation(bond()).periods shouldBe bond().periods
+        bond().periods.map { it.paymentDate } shouldBe List(3) { null }
+    }
+
     @Test
     fun `should recalculate valuation when the clock moves`() {
         // 3 x 100 at 4.40% bought on 2026-12-10: 16 days give 0.193 for one bond, a whole year 4.40

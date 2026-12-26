@@ -2,6 +2,7 @@ package com.example.demo.controller
 
 import io.kotest.matchers.comparables.shouldBeEqualComparingTo
 import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Value
@@ -10,6 +11,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.sql.DriverManager
 import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
@@ -41,16 +43,85 @@ class BondConcurrencyTest : BondHttpTest() {
         storedData().getValue("bond_period").size shouldBe 3
     }
 
-    private fun sendAtOnce(count: Int): List<HttpResponse<String>> {
+    // 100 units are enough for three redemptions of 30. The other requests see the 10 units that are left.
+    @Test
+    fun `should not redeem more units than purchased when partial redemptions are simultaneous`() {
+        buy("TOS", 100, "4.40", "2025-06-10", fee = "1.00")
+
+        val responses = redeemWhileBondIsLocked(count = 8, quantity = 30)
+
+        responses.count { it.statusCode() == 200 } shouldBe 3
+        assertRejected(responses, 5, "Quantity must be a whole number between 1 and 10")
+        // Every successful redemption pays 3150.00, of which 150.00 is profit.
+        balance() shouldBeEqualComparingTo BigDecimal("49450.00")
+        incomes() shouldBe List(3) { "2026-12-26 150.00 Odsetki: TOS0628" }
+        storedRedemptions() shouldBe List(3) { "1 2026-12-26 30 105.00 3150.00 - -" }
+        storedBonds() shouldBe listOf("100 open")
+        findBonds().single()["quantity"].asInt() shouldBe 10
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [2, 8])
+    fun `should redeem all units only once when redemptions are simultaneous`(count: Int) {
+        buy("TOS", 100, "4.40", "2025-06-10", fee = "1.00")
+
+        val responses = redeemWhileBondIsLocked(count, quantity = 100)
+
+        responses.count { it.statusCode() == 200 } shouldBe 1
+        assertRejected(responses, count - 1, "Bond does not exist or is already redeemed")
+        balance() shouldBeEqualComparingTo BigDecimal("50500.00")
+        incomes() shouldBe listOf("2026-12-26 500.00 Odsetki: TOS0628")
+        storedRedemptions() shouldBe listOf("1 2026-12-26 100 105.00 10500.00 - -")
+        storedBonds() shouldBe listOf("100 2026-12-26")
+    }
+
+    private fun assertRejected(responses: List<HttpResponse<String>>, count: Int, message: String) {
+        val rejected = responses.filter { it.statusCode() != 200 }
+        rejected.map { it.statusCode() } shouldBe List(count) { 400 }
+        rejected.map { objectMapper.readTree(it.body())["message"].asText() } shouldBe List(count) { message }
+    }
+
+    /**
+     * Keeps the bond locked until every request waits for it. All requests are then past anything they read before the
+     * lock, so a number of remaining units read too early would be wrong.
+     */
+    private fun redeemWhileBondIsLocked(count: Int, quantity: Int): List<HttpResponse<String>> =
+        DriverManager.getConnection(
+            postgreSQLContainer.jdbcUrl, postgreSQLContainer.username, postgreSQLContainer.password
+        ).use { connection ->
+            connection.autoCommit = false
+            connection.createStatement().use { it.execute("select id from bond where id = 1 for update") }
+            sendAtOnce(count, "$BONDS_URL/1/redeem", redemptionJson(quantity.toString(), "105.00")) {
+                waitUntilBlocked(count)
+                connection.commit()
+            }
+        }
+
+    private fun waitUntilBlocked(count: Int) {
+        val deadline = System.nanoTime() + TIME_LIMIT.toNanos() / 2
+        while (blockedSessions() < count) {
+            check(System.nanoTime() < deadline) { "Only ${blockedSessions()} of $count requests wait for the bond" }
+            Thread.sleep(20)
+        }
+    }
+
+    private fun blockedSessions(): Int = jdbcTemplate.queryForObject(
+        "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+        Int::class.javaObjectType
+    )!!
+
+    private fun sendAtOnce(
+        count: Int,
+        path: String = BONDS_URL,
+        json: String =
+            """{"accountId":2,"type":"TOS","quantity":3,"firstPeriodRate":4.40,"earlyRedemptionFee":1.00}""",
+        afterStart: () -> Unit = {}
+    ): List<HttpResponse<String>> {
         val client = HttpClient.newBuilder().connectTimeout(TIME_LIMIT).build()
-        val request = HttpRequest.newBuilder(URI("http://localhost:$port$BONDS_URL"))
+        val request = HttpRequest.newBuilder(URI("http://localhost:$port$path"))
             .timeout(TIME_LIMIT)
             .header("Content-Type", "application/json")
-            .POST(
-                HttpRequest.BodyPublishers.ofString(
-                    """{"accountId":2,"type":"TOS","quantity":3,"firstPeriodRate":4.40,"earlyRedemptionFee":1.00}"""
-                )
-            )
+            .POST(HttpRequest.BodyPublishers.ofString(json))
             .build()
         val ready = CountDownLatch(count)
         val start = CountDownLatch(1)
@@ -59,12 +130,13 @@ class BondConcurrencyTest : BondHttpTest() {
             val futures = List(count) {
                 executor.submit(Callable {
                     ready.countDown()
-                    check(start.await(TIME_LIMIT.seconds, TimeUnit.SECONDS)) { "Purchases were not started" }
+                    check(start.await(TIME_LIMIT.seconds, TimeUnit.SECONDS)) { "Requests were not started" }
                     client.send(request, HttpResponse.BodyHandlers.ofString())
                 })
             }
             check(ready.await(TIME_LIMIT.seconds, TimeUnit.SECONDS)) { "Threads are not ready" }
             start.countDown()
+            afterStart()
             return futures.map { it.get(2 * TIME_LIMIT.seconds, TimeUnit.SECONDS) }
         } finally {
             executor.shutdownNow()

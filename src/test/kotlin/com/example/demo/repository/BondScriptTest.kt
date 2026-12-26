@@ -31,11 +31,11 @@ class BondScriptTest : IntegrationTest() {
             connection.run("""create role "bond-test Reader"""")
             connection.run("""grant update on public.account to "bond-test Writer"""")
             connection.run("""grant select on public.account to "bond-test Reader"""")
-            connection.run("drop table public.bond_period, public.bond cascade")
+            connection.run("drop table public.bond_redemption, public.bond_period, public.bond cascade")
 
             connection.run(ClassPathResource("db/bonds.sql").getContentAsString(Charsets.UTF_8))
 
-            listOf("public.bond", "public.bond_period").forEach { table ->
+            listOf("public.bond", "public.bond_period", "public.bond_redemption").forEach { table ->
                 listOf("SELECT", "INSERT", "UPDATE", "DELETE").forEach { privilege ->
                     withClue("$privilege on $table") {
                         connection.canUse("bond-test Writer", table, privilege) shouldBe true
@@ -145,6 +145,64 @@ class BondScriptTest : IntegrationTest() {
         countRows("bond_period") shouldBe 3
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("validRedemptions")
+    fun `should accept valid redemption`(description: String, overrides: Map<String, Any?>) {
+        createAccount()
+        insert("bond", BOND)
+
+        insert("bond_redemption", REDEMPTION + overrides)
+
+        countRows("bond_redemption") shouldBe 1
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("invalidRedemptions")
+    fun `should reject redemption that breaks a check`(description: String, overrides: Map<String, Any?>) {
+        createAccount()
+        insert("bond", BOND)
+
+        errorOf { insert("bond_redemption", REDEMPTION + overrides) } shouldBe CHECK_VIOLATION
+
+        countRows("bond_redemption") shouldBe 0
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["bond_id", "redemption_date", "quantity", "payout"])
+    fun `should reject redemption without required value`(column: String) {
+        createAccount()
+        insert("bond", BOND)
+
+        errorOf { insert("bond_redemption", REDEMPTION + (column to null)) } shouldBe NOT_NULL_VIOLATION
+    }
+
+    @Test
+    fun `should reject redemption of unknown bond`() {
+        createAccount()
+        insert("bond", BOND)
+
+        errorOf { insert("bond_redemption", REDEMPTION + ("bond_id" to 99)) } shouldBe FOREIGN_KEY_VIOLATION
+    }
+
+    @Test
+    fun `should allow several redemptions of one bond on one day`() {
+        createAccount()
+        insert("bond", BOND)
+
+        repeat(2) { insert("bond_redemption", REDEMPTION) }
+
+        countRows("bond_redemption") shouldBe 2
+    }
+
+    @Test
+    fun `should keep amounts of redemption only in its own table`() {
+        jdbcTemplate.queryForList(
+            """select column_name::text from information_schema.columns where table_schema = 'public'
+                and table_name = 'bond' and column_name in ('payout', 'gross_interest', 'tax')""",
+            String::class.java
+        ).size shouldBe 0
+    }
+
     private fun createAccount() {
         testDataBuilder.accountOwner(1, "owner1")
         testDataBuilder.account(1, BigDecimal("1000.00"))
@@ -218,8 +276,16 @@ class BondScriptTest : IntegrationTest() {
             "early_redemption_fee" to BigDecimal("1.00"),
             "recorded_date" to "2026-12-26",
             "deducted_from_account" to true,
-            "closed_date" to null,
-            "payout" to null,
+            "closed_date" to null
+        )
+
+        // A valid early redemption of 2 units.
+        private val REDEMPTION = mapOf<String, Any?>(
+            "bond_id" to 1,
+            "redemption_date" to "2027-01-10",
+            "quantity" to 2,
+            "price" to BigDecimal("101.00"),
+            "payout" to BigDecimal("202.00"),
             "gross_interest" to null,
             "tax" to null
         )
@@ -239,8 +305,9 @@ class BondScriptTest : IntegrationTest() {
         private fun case(description: String, vararg overrides: Pair<String, Any?>): Arguments =
             Arguments.of(description, mapOf(*overrides))
 
-        private fun closed(payout: Any?, grossInterest: Any?, tax: Any?): Array<Pair<String, Any?>> = arrayOf(
-            "closed_date" to "2027-01-10", "payout" to payout, "gross_interest" to grossInterest, "tax" to tax
+        // Redemption at maturity has the interest and the tax instead of the price.
+        private fun matured(grossInterest: Any?, tax: Any?): Array<Pair<String, Any?>> = arrayOf(
+            "price" to null, "gross_interest" to grossInterest, "tax" to tax
         )
 
         private fun settled(grossInterest: Any?, tax: Any?): Array<Pair<String, Any?>> = arrayOf(
@@ -264,11 +331,7 @@ class BondScriptTest : IntegrationTest() {
             case("margin 100", "type" to "COI", "margin" to 100),
             case("fee 0", "early_redemption_fee" to 0),
             case("fee 100", "early_redemption_fee" to 100),
-            case("closed without interest", *closed(300, null, null)),
-            case("closed with payout 0", *closed(0, null, null)),
-            case("closed with interest and tax", *closed(BigDecimal("308.10"), 10, BigDecimal("1.90"))),
-            case("closed with interest 0 and tax 0", *closed(300, 0, 0)),
-            case("closed with tax equal to interest", *closed(300, 1, 1))
+            case("closed", "closed_date" to "2027-01-10")
         )
 
         @JvmStatic
@@ -297,17 +360,34 @@ class BondScriptTest : IntegrationTest() {
             case("margin above 100", "type" to "COI", "margin" to BigDecimal("100.0001")),
             case("negative fee", "early_redemption_fee" to BigDecimal("-0.01")),
             case("fee above 100", "early_redemption_fee" to BigDecimal("100.01")),
-            case("recorded before purchase", "recorded_date" to "2026-12-09"),
-            case("closed without payout", *closed(null, null, null)),
-            case("closed with interest but without payout", *closed(null, 10, 1)),
-            case("payout of bond that is not closed", "payout" to 300),
-            case("negative payout", *closed(BigDecimal("-0.01"), null, null)),
-            case("interest and tax of bond that is not closed", "gross_interest" to 10, "tax" to 1),
-            case("closed with interest but without tax", *closed(300, 10, null)),
-            case("closed with tax but without interest", *closed(300, null, 1)),
-            case("negative tax", *closed(300, 10, BigDecimal("-0.01"))),
-            case("negative interest and tax", *closed(300, -1, -1)),
-            case("tax above interest", *closed(300, 1, BigDecimal("1.01")))
+            case("recorded before purchase", "recorded_date" to "2026-12-09")
+        )
+
+        @JvmStatic
+        fun validRedemptions(): List<Arguments> = listOf(
+            case("early, with price"),
+            case("quantity 1", "quantity" to 1),
+            case("price 0.01", "price" to BigDecimal("0.01")),
+            case("payout 0", "payout" to 0),
+            case("at maturity, with interest and tax", *matured(10, BigDecimal("1.90"))),
+            case("at maturity, with interest 0 and tax 0", *matured(0, 0)),
+            // The discount is taxed as well, so the tax can be higher than the interest.
+            case("at maturity, with tax above interest", *matured(1, BigDecimal("1.01")))
+        )
+
+        @JvmStatic
+        fun invalidRedemptions(): List<Arguments> = listOf(
+            case("quantity 0", "quantity" to 0),
+            case("negative quantity", "quantity" to -1),
+            case("price 0", "price" to 0),
+            case("negative price", "price" to BigDecimal("-0.01")),
+            case("negative payout", "payout" to BigDecimal("-0.01")),
+            case("negative interest", *matured(BigDecimal("-0.01"), 1)),
+            case("negative tax", *matured(10, BigDecimal("-0.01"))),
+            case("interest without tax", *matured(10, null)),
+            case("tax without interest", "tax" to 1),
+            case("price together with interest and tax", "gross_interest" to 10, "tax" to 1),
+            case("neither price nor interest", "price" to null)
         )
 
         @JvmStatic

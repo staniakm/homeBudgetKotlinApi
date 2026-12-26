@@ -127,6 +127,25 @@ class BondTermTest {
         rates(type) shouldBe listOf(BigDecimal("4.4")) + List(periodCount - 1) { null }
     }
 
+    @ParameterizedTest(name = "period ending {0} is paid on {1}")
+    @CsvSource(
+        "2026-12-12,2026-12-14", // Saturday, example 4 of the step 3 contract
+        "2026-12-14,2026-12-14", // Monday
+        "2026-04-05,2026-04-07", // Easter
+        "2026-12-24,2026-12-28"  // December 24-26 and Sunday
+    )
+    fun `should pay interest on the end of period or the next working day`(endDate: LocalDate, paymentDate: LocalDate) {
+        listOf(BondType.ROR, BondType.DOR, BondType.COI).map { BondTerm.paymentDate(it, endDate) } shouldBe
+            List(3) { paymentDate }
+    }
+
+    @ParameterizedTest
+    @EnumSource(BondType::class, names = ["OTS", "TOS", "EDO", "ROS", "ROD"])
+    fun `should have no payment date when interest is paid only at redemption`(type: BondType) {
+        BondTerm.paymentDate(type, LocalDate.of(2026, 12, 12)) shouldBe null
+        BondTerm.paymentDate(type, LocalDate.of(2026, 12, 14)) shouldBe null
+    }
+
     private fun shouldHavePeriodEnds(type: BondType, purchaseDate: String, vararg ends: String) {
         val expected = ends.map { LocalDate.parse(it) }
 

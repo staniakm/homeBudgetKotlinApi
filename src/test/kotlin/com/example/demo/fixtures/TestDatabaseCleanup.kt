@@ -3,6 +3,7 @@ package com.example.demo.fixtures
 object TestDatabaseCleanup {
     val tables = listOf(
         "bond_period",
+        "bond_redemption",
         "bond",
         "deposit",
         "automatic_invoice_products",

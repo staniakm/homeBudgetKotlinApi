@@ -27,7 +27,7 @@ abstract class BondHttpTest : IntegrationTest() {
 
     @BeforeEach
     fun setUpAccount() {
-        setTime("2026-12-26T12:00:00Z")
+        setTime(TODAY)
         testDataBuilder.accountOwner(1, "owner1")
         testDataBuilder.account(1, BigDecimal("50000.00"))
     }
@@ -56,6 +56,34 @@ abstract class BondHttpTest : IntegrationTest() {
             """{"number":$number,"annualRate":$rate}"""
         }
 
+    /** 100 ROR bought and recorded on 2026-10-12. Period 2 ends on Saturday 2026-12-12 and is paid on 2026-12-14. */
+    protected fun buyMonthlyBondOnPurchaseDay(): String {
+        setTime("2026-10-12T12:00:00Z")
+        return buy("ROR", 100, "4.00", "2026-10-12", margin = "0", fee = "0.50").also { setTime(TODAY) }
+    }
+
+    /** 3 TOS bought and recorded on 2025-06-10. One unit is worth 106.90 today. */
+    protected fun buyYearlyBondOnPurchaseDay(): String {
+        setTime("2025-06-10T12:00:00Z")
+        return buy("TOS", 3, "4.40", "2025-06-10", fee = "1.00").also { setTime(TODAY) }
+    }
+
+    protected fun redeem(id: Long, json: String): TestHttpResponse<String> =
+        send(HttpMethod.POST, "$BONDS_URL/$id/redeem", json)
+
+    /** Values are raw JSON numbers. Without the date the field is not sent. */
+    protected fun redemptionJson(quantity: String, price: String, date: String? = null): String {
+        val dateField = if (date == null) "" else ""","redemptionDate":"$date""""
+        return """{"quantity":$quantity,"price":$price$dateField}"""
+    }
+
+    protected fun assertError(response: TestHttpResponse<String>, message: String) {
+        withClue(response.body) {
+            response.statusCode shouldBe HttpStatus.BAD_REQUEST
+            objectMapper.readTree(response.body!!)["message"].asText() shouldBe message
+        }
+    }
+
     protected fun bodyOf(response: TestHttpResponse<String>): String {
         withClue(response.body) { response.statusCode shouldBe HttpStatus.OK }
         return response.body!!
@@ -65,9 +93,32 @@ abstract class BondHttpTest : IntegrationTest() {
 
     protected fun findBonds(): List<JsonNode> = objectMapper.readTree(bondsBody()).toList()
 
+    protected fun findClosed(): List<JsonNode> =
+        objectMapper.readTree(bodyOf(restTemplate.getForEntity("$BONDS_URL/closed", String::class.java))).toList()
+
+    protected fun balance(): BigDecimal =
+        jdbcTemplate.queryForObject("select money from account where id = 1", BigDecimal::class.java)!!
+
+    /** Date, value and description of every income of the account. */
+    protected fun incomes(): List<String> = jdbcTemplate.queryForList(
+        "select concat_ws(' ', date, value, description) from income where account = 1 order by id", String::class.java
+    ).map { it.toString() }
+
+    /** Stored quantity and closing date of every bond. */
+    protected fun storedBonds(): List<String> = jdbcTemplate.queryForList(
+        "select concat_ws(' ', quantity, coalesce(closed_date::text, 'open')) from bond order by id", String::class.java
+    ).map { it.toString() }
+
+    /** Bond, date, quantity, price, payout, gross interest and tax of every redemption. */
+    protected fun storedRedemptions(): List<String> = jdbcTemplate.queryForList(
+        """select concat_ws(' ', bond_id, redemption_date, quantity, coalesce(price::text, '-'), payout,
+            coalesce(gross_interest::text, '-'), coalesce(tax::text, '-')) from bond_redemption order by id""",
+        String::class.java
+    ).map { it.toString() }
+
     /** Rows of every table that a bond operation could change. */
     protected fun storedData(): Map<String, List<Map<String, Any?>>> =
-        listOf("bond", "bond_period", "account", "income").associateWith { table ->
+        listOf("bond", "bond_period", "bond_redemption", "account", "income").associateWith { table ->
             jdbcTemplate.queryForList("select * from $table order by id")
         }
 
@@ -98,5 +149,6 @@ abstract class BondHttpTest : IntegrationTest() {
 
     companion object {
         const val BONDS_URL = "/api/bonds"
+        const val TODAY = "2026-12-26T12:00:00Z"
     }
 }

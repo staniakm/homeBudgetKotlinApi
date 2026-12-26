@@ -17,6 +17,10 @@ object BondTerm {
     fun maturityDate(type: BondType, purchaseDate: LocalDate): LocalDate =
         periodEnd(type, purchaseDate, type.periodCount)
 
+    /** Null for types whose interest is not paid out separately, but together with the redemption. */
+    fun paymentDate(type: BondType, endDate: LocalDate): LocalDate? =
+        if (type.paysInterestOut) BusinessCalendar.nextOrSame(endDate) else null
+
     fun series(type: BondType, maturityDate: LocalDate): String =
         type.name + maturityDate.format(SERIES_DATE_FORMAT)
 

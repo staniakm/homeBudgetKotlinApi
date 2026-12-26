@@ -70,7 +70,13 @@ object SqlQueries {
     val CREATE_BOND_PERIOD: () -> String = { createBondPeriod() }
     val GET_BONDS: () -> String = { getBonds() }
     val GET_BOND_BY_ID: () -> String = { getBondById() }
-    val GET_ACTIVE_BOND_FOR_UPDATE: () -> String = { getActiveBondForUpdate() }
+    val LOCK_ACTIVE_BOND: () -> String = { lockActiveBond() }
+    val GET_CLOSED_BONDS: () -> String = { getClosedBonds() }
+    val GET_CLOSED_BOND_BY_REDEMPTION_ID: () -> String = { getClosedBondByRedemptionId() }
+    val GET_BOND_REDEMPTIONS: () -> String = { getBondRedemptions() }
+    val GET_SETTLED_BOND_PERIODS: () -> String = { getSettledBondPeriods() }
+    val CREATE_BOND_REDEMPTION: () -> String = { createBondRedemption() }
+    val CLOSE_BOND: () -> String = { closeBond() }
     val UPDATE_BOND_RATE: () -> String = { updateBondRate() }
 
     private fun getSingleAssortmentById() = """select id, name, category from assortment where id = ?"""
@@ -148,10 +154,13 @@ object SqlQueries {
         insert into bond_period (bond_id, number, start_date, end_date, annual_rate) values (?,?,?,?,?)
     """.trimIndent()
 
+    // The quantity is what remains after the redemptions.
     private fun selectBondsWithPeriods() = """
-        select b.id, b.account_id, b.type, b.series, b.quantity, b.purchase_price, b.quantity * 100.00 as nominal_value,
-            b.purchase_date, b.maturity_date, b.recorded_date, b.margin, b.early_redemption_fee, p.number, p.start_date, p.end_date, p.annual_rate
+        select b.id, b.account_id, b.type, b.series, remaining.quantity, remaining.quantity * 100.00 as nominal_value, b.quantity as purchased_quantity,
+            b.purchase_price, b.purchase_date, b.maturity_date, b.recorded_date, b.margin, b.early_redemption_fee,
+            p.number, p.start_date, p.end_date, p.annual_rate
         from bond b join bond_period p on p.bond_id = b.id
+            cross join lateral (select b.quantity - coalesce(sum(r.quantity), 0) as quantity from bond_redemption r where r.bond_id = b.id) remaining
     """.trimIndent()
 
     private fun getBonds() =
@@ -159,9 +168,31 @@ object SqlQueries {
 
     private fun getBondById() = "${selectBondsWithPeriods()} where b.id = ? order by p.number"
 
-    // Locks only the bond row, not its periods.
-    private fun getActiveBondForUpdate() =
-        "${selectBondsWithPeriods()} where b.id = ? and b.closed_date is null order by p.number for update of b"
+    private fun lockActiveBond() = """select id from bond where id = ? and closed_date is null for update"""
+
+    // Here the quantity is what was redeemed.
+    private fun selectRedemptionsWithPeriods() = """
+        select r.id as redemption_id, r.redemption_date, r.price, r.payout, r.gross_interest, r.tax, r.payout - b.purchase_price * r.quantity as net_profit,
+            b.id, b.account_id, b.type, b.series, r.quantity, r.quantity * 100.00 as nominal_value, b.quantity as purchased_quantity,
+            b.purchase_price, b.purchase_date, b.maturity_date, b.recorded_date, b.margin, b.early_redemption_fee,
+            p.number, p.start_date, p.end_date, p.annual_rate
+        from bond_redemption r join bond b on b.id = r.bond_id join bond_period p on p.bond_id = b.id
+    """.trimIndent()
+
+    private fun getClosedBonds() = "${selectRedemptionsWithPeriods()} order by r.redemption_date desc, r.id desc, p.number"
+
+    private fun getClosedBondByRedemptionId() = "${selectRedemptionsWithPeriods()} where r.id = ? order by p.number"
+
+    private fun getBondRedemptions() = """select redemption_date, quantity from bond_redemption where bond_id = ? order by id"""
+
+    private fun getSettledBondPeriods() =
+        """select number from bond_period where bond_id = ? and settled_date is not null"""
+
+    private fun createBondRedemption() = """
+        insert into bond_redemption (bond_id, redemption_date, quantity, price, payout) values (?,?,?,?,?) returning id
+    """.trimIndent()
+
+    private fun closeBond() = """update bond set closed_date = ? where id = ? and closed_date is null"""
 
     private fun updateBondRate() = """
         update bond_period set annual_rate = ? where bond_id = ? and number = ? and settled_date is null

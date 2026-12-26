@@ -362,7 +362,11 @@ class BondControllerTest : IntegrationTest() {
         testDataBuilder.account(1, BigDecimal("1000.00"))
         repeat(2) { postBond(validRequest("TOS")).statusCode shouldBe HttpStatus.OK }
 
-        jdbcTemplate.update("update bond set closed_date = '2026-12-26', payout = 300.00 where id = 1") shouldBe 1
+        jdbcTemplate.update(
+            """insert into bond_redemption (bond_id, redemption_date, quantity, price, payout)
+                values (1, '2026-12-26', 3, 100.00, 300.00)"""
+        ) shouldBe 1
+        jdbcTemplate.update("update bond set closed_date = '2026-12-26' where id = 1") shouldBe 1
 
         findBonds().map { it["id"].asLong() } shouldContainExactly listOf(2L)
     }

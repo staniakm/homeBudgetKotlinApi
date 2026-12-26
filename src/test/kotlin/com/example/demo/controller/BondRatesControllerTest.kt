@@ -181,7 +181,11 @@ class BondRatesControllerTest : BondHttpTest() {
     @Test
     fun `should reject rates of redeemed bond`() {
         buyYearlyBond()
-        jdbcTemplate.update("update bond set closed_date = '2026-12-20', payout = 1010.28 where id = 1") shouldBe 1
+        jdbcTemplate.update(
+            """insert into bond_redemption (bond_id, redemption_date, quantity, price, payout)
+                values (1, '2026-12-20', 10, 101.00, 1010.00)"""
+        ) shouldBe 1
+        jdbcTemplate.update("update bond set closed_date = '2026-12-20' where id = 1") shouldBe 1
 
         assertRejected(1, ratesJson(2 to "4.10"), NO_ACTIVE_BOND)
     }

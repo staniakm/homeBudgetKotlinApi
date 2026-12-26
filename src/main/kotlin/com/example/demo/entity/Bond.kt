@@ -7,7 +7,7 @@ import java.math.BigDecimal
 import java.sql.ResultSet
 import java.time.LocalDate
 
-/** [capitalized] interest is added to the capital after each period; otherwise it is paid out. */
+/** [capitalized] interest is added to the capital after each period. */
 enum class BondType(
     val periodCount: Int,
     val monthsPerPeriod: Long,
@@ -23,6 +23,9 @@ enum class BondType(
     ROS(6, 12, true, true),
     ROD(12, 12, true, true);
 
+    /** Interest is paid after each period, separately from the redemption. OTS pays it only when it is redeemed. */
+    val paysInterestOut: Boolean get() = !capitalized && this != OTS
+
     companion object {
         // By default Jackson also accepts a number, as a position in this list.
         @JvmStatic
@@ -35,9 +38,12 @@ data class BondPeriod(
     val number: Int,
     val startDate: LocalDate,
     val endDate: LocalDate,
-    val annualRate: BigDecimal?
+    val annualRate: BigDecimal?,
+    /** The day when interest of the period is paid; only for types which pay it out separately. */
+    val paymentDate: LocalDate? = null
 )
 
+/** [quantity] and [nominalValue] cover only the bonds not redeemed yet. */
 data class Bond(
     val id: Long,
     val accountId: Int,
@@ -51,7 +57,8 @@ data class Bond(
     val recordedDate: LocalDate,
     val margin: BigDecimal?,
     val earlyRedemptionFee: BigDecimal?,
-    val periods: List<BondPeriod>
+    val periods: List<BondPeriod>,
+    val purchasedQuantity: Int = quantity
 )
 
 data class CreateBondRequest(
@@ -98,7 +105,8 @@ data class BondDetails(
     val margin: BigDecimal?,
     val earlyRedemptionFee: BigDecimal?,
     val periods: List<BondPeriod>,
-    val valuation: BondValuation
+    val valuation: BondValuation,
+    val purchasedQuantity: Int = quantity
 )
 
 data class BondRate(val number: Int, val annualRate: BigDecimal)
@@ -106,6 +114,40 @@ data class BondRate(val number: Int, val annualRate: BigDecimal)
 data class UpdateBondRatesRequest(
     // Without this, Jackson puts null elements into the list despite its Kotlin type.
     @param:JsonSetter(contentNulls = Nulls.FAIL) val rates: List<BondRate>
+)
+
+data class RedeemBondRequest(
+    // Not an Int, so that a fractional quantity is rejected instead of being truncated.
+    val quantity: BigDecimal,
+    val price: BigDecimal,
+    val redemptionDate: LocalDate? = null
+)
+
+data class RedeemedUnits(val redemptionDate: LocalDate, val quantity: Int)
+
+/** One redemption; [quantity] and [nominalValue] cover only the bonds redeemed by it. */
+data class ClosedBond(
+    val redemptionId: Long,
+    val id: Long,
+    val accountId: Int,
+    val type: BondType,
+    val series: String,
+    val quantity: Int,
+    val nominalValue: BigDecimal,
+    val purchasedQuantity: Int,
+    val purchasePrice: BigDecimal,
+    val purchaseDate: LocalDate,
+    val maturityDate: LocalDate,
+    val recordedDate: LocalDate,
+    val margin: BigDecimal?,
+    val earlyRedemptionFee: BigDecimal?,
+    val periods: List<BondPeriod>,
+    val redemptionDate: LocalDate,
+    val price: BigDecimal?,
+    val payout: BigDecimal,
+    val netProfit: BigDecimal,
+    val grossInterest: BigDecimal?,
+    val tax: BigDecimal?
 )
 
 /** Maps one row of a bond joined with its periods, so the bond holds only the period of that row. */
@@ -130,6 +172,39 @@ val bondWithPeriodMapper: (row: ResultSet, _: Any?) -> Bond = { row, _ ->
                 row.getDate("end_date").toLocalDate() as LocalDate,
                 row.getBigDecimal("annual_rate")
             )
-        )
+        ),
+        row.getInt("purchased_quantity")
     )
+}
+
+/** Maps one row of a redemption joined with the periods of its bond, like [bondWithPeriodMapper]. */
+val closedBondWithPeriodMapper: (row: ResultSet, _: Any?) -> ClosedBond = { row, index ->
+    val bond = bondWithPeriodMapper(row, index)
+    ClosedBond(
+        redemptionId = row.getLong("redemption_id"),
+        id = bond.id,
+        accountId = bond.accountId,
+        type = bond.type,
+        series = bond.series,
+        quantity = bond.quantity,
+        nominalValue = bond.nominalValue,
+        purchasedQuantity = bond.purchasedQuantity,
+        purchasePrice = bond.purchasePrice,
+        purchaseDate = bond.purchaseDate,
+        maturityDate = bond.maturityDate,
+        recordedDate = bond.recordedDate,
+        margin = bond.margin,
+        earlyRedemptionFee = bond.earlyRedemptionFee,
+        periods = bond.periods,
+        redemptionDate = row.getDate("redemption_date").toLocalDate() as LocalDate,
+        price = row.getBigDecimal("price"),
+        payout = row.getBigDecimal("payout") as BigDecimal,
+        netProfit = row.getBigDecimal("net_profit") as BigDecimal,
+        grossInterest = row.getBigDecimal("gross_interest"),
+        tax = row.getBigDecimal("tax")
+    )
+}
+
+val redeemedUnitsMapper: (row: ResultSet, _: Any?) -> RedeemedUnits = { row, _ ->
+    RedeemedUnits(row.getDate("redemption_date").toLocalDate() as LocalDate, row.getInt("quantity"))
 }

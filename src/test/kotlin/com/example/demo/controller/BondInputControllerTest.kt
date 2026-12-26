@@ -130,9 +130,6 @@ class BondInputControllerTest : BondHttpTest() {
         return jdbcTemplate.queryForObject(query, BigDecimal::class.java)!!
     }
 
-    private fun balance(): BigDecimal =
-        jdbcTemplate.queryForObject("select money from account where id = 1", BigDecimal::class.java)!!
-
     companion object {
         private val TIME_LIMIT: Duration = Duration.ofSeconds(10)
         private val ZEROS = listOf("0e-999999999", "0e999999999")
