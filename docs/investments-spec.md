@@ -1,6 +1,6 @@
 # Specyfikacja: lokaty, obligacje, akcje, IKE/IKZE, cykliczne zakupy
 
-Status: do akceptacji. Realizacja zaczyna się po zatwierdzeniu.
+Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2026-12-26). Następny: element 2 (obligacje), krok 1.
 
 ## 1. Zasady pracy
 
