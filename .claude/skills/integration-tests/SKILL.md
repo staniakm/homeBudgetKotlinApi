@@ -16,6 +16,8 @@ Tests come first: write them before the feature exists, and expect them to fail 
 - Scheduled components are excluded by `@Profile("!test")`. Call the service method they trigger.
 - Replace external services (quotes, exchange rates) with a fake bean in `TestConfig`. Tests never use the internet.
 - `@Disabled` is forbidden; the build rejects it.
+- Name the class after the tested area. Put corner cases into that class, never into a `*CornerCaseTest`.
+- In concurrency tests: an `UPDATE` whose `WHERE` matches no row does not wait for a row lock, and futures must be read before `shutdownNow`.
 
 ## Database changes
 

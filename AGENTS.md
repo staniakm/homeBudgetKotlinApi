@@ -103,3 +103,21 @@ Testing best practices:
 - Exception: for test-maintenance refactors, file rename/move is allowed only inside `src/test/**` (for example to align file names with test class names), as long as no test content is intentionally removed.
 - Allowed Git operation: only local staging of new files (`git add <new-files>`).
 - Do not commit, push, or rewrite history without a separate explicit user decision.
+- When the user has approved a commit per green step for a task, the orchestrator may pass that approval on. It never covers push or deployment.
+- Deleting test files emptied by moving their tests needs the user's explicit consent.
+
+## 8) Local API
+
+- Containers: `home-budget-local-api` (127.0.0.1:8080) and `home-budget-local-db` (127.0.0.1:55432, database `finanse_local`, test data only).
+- Start: `docker start home-budget-local-db home-budget-local-api`.
+- New version: build the jar (`./gradlew bootJar`), `docker cp` it to `home-budget-local-api:/app.jar`, restart the container.
+- Database scripts are in `src/main/resources/db/`; apply changed ones to `finanse_local` before the restart.
+- An `autoinvoice` error in the log is normal (account 3 is missing).
+
+## 9) Bond map
+
+- Code: `Bond*` files in `controller`, `service`, `repository`; request keys in `RequestKeyService` and `RequestKeyRepository`; SQL in `SqlQueries.kt`.
+- Lock order: request key, then bond, then account.
+- Shared test classes: `BondHttpTest`, `BondRateHttpTest`, `IdempotencyKeyHttpTest`, `FakePublicDataClient`, `BondFixtures`, `PublicRateFixtures`.
+- Tests of a corner case go into the class of the tested area.
+- Pre-deployment checklist: `docs/investments-spec.md`. Do not repeat it in every review.
