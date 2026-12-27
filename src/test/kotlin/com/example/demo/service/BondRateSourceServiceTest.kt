@@ -6,6 +6,8 @@ import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -75,6 +77,40 @@ class BondRateSourceServiceTest {
         shouldThrow<PublicDataException> { service.cpi(YearMonth.of(2026, 11)) }
 
         service.nbpRate(LocalDate.of(2026, 12, 16)) shouldEqualNumber "3.75"
+    }
+
+    @Test
+    fun `should fetch other years after a year which GUS does not have, without asking for it again`() {
+        data.years[2025] = gusYear(2025, 10 to "102.8", 11 to "102.5")
+
+        shouldThrow<PublicDataException> { service.cpi(YearMonth.of(2024, 11)) }
+        service.cpi(YearMonth.of(2025, 11)) shouldEqualNumber "2.5"
+        shouldThrow<PublicDataException> { service.cpi(YearMonth.of(2024, 10)) }
+
+        data.requests shouldBe listOf("GUS 1832 2024", "GUS 1832 2025")
+    }
+
+    @Test
+    fun `should fetch later years after January whose previous year is missing`() {
+        data.years[2026] = gusYear(2026, 1 to "102.2")
+        data.years[2027] = gusYear(2027, 10 to "102.8", 11 to "103.1")
+
+        shouldThrow<PublicDataException> { service.cpi(YearMonth.of(2026, 1)) }
+        service.cpi(YearMonth.of(2027, 11)) shouldEqualNumber "3.1"
+
+        data.requests shouldContainExactlyInAnyOrder listOf("GUS 2728 2026", "GUS 1832 2025", "GUS 2728 2027")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["Status 429", "Status 500", "Status 503", "Status 403", "No response in time"])
+    fun `should stop asking GUS after a failure other than a missing year`(failure: String) {
+        data.brokenYears[2024] = failure
+        data.years[2025] = gusYear(2025, 10 to "102.8", 11 to "102.5")
+
+        shouldThrow<PublicDataException> { service.cpi(YearMonth.of(2024, 11)) }
+        shouldThrow<PublicDataException> { service.cpi(YearMonth.of(2025, 11)) }
+
+        data.requests shouldBe listOf("GUS 1832 2024")
     }
 
     @Test

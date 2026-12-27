@@ -96,6 +96,8 @@ internal class FakePublicData : PublicDataClient {
     var archive: ByteArray? = nbpArchive(*NBP_HISTORY)
     var current: ByteArray? = nbpCurrent("2026-03-05", "3,75")
     val years = mutableMapOf<Int, ByteArray>()
+    /** Years whose request fails with a status other than 404; a year not prepared at all is a 404. */
+    val brokenYears = mutableMapOf<Int, String>()
     val requests = mutableListOf<String>()
 
     val gusRequests: List<String> get() = requests.filter { it.startsWith("GUS") }
@@ -121,8 +123,9 @@ internal class FakePublicData : PublicDataClient {
         val year = query.getValue("id-rok").toInt()
         val indicator = query.getValue("id-wskaznik").toInt()
         requests.add("GUS $indicator $year")
+        brokenYears[year]?.let { throw PublicDataException(it) }
         return years[year]?.takeIf { indicator == if (year < 2026) 1832 else 2728 }
-            ?: throw PublicDataException("Status 404")
+            ?: throw PublicDataNotFoundException("Status 404")
     }
 }
 

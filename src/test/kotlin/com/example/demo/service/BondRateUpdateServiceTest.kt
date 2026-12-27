@@ -285,6 +285,7 @@ class BondRateUpdateServiceTest {
         add(2, BondType.EDO, "2017-01-10", margin = "1.50")
         flatYear(2015, "102.0")
         flatYear(2017, "102.0")
+        data.brokenYears[2016] = "Status 429"
         today("2018-01-10")
 
         service.updateMissing()

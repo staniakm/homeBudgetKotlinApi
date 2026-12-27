@@ -42,12 +42,15 @@ class BondRateSourceService(private val client: PublicDataClient) {
         return GusCpiParser.indexFor(values, month)
     }
 
-    // A rejected year does not stop other years, but a failed request stops all later ones.
+    // A rejected or missing year does not stop other years, but any other failed request stops all later ones.
     private fun cpiYear(year: Int): Map<YearMonth, BigDecimal> {
         cpiYears[year]?.let { return it.getOrThrow() }
         gusFailure?.let { throw it }
         val response = try {
             readGus(year)
+        } catch (e: PublicDataNotFoundException) {
+            cpiYears[year] = Result.failure(e)
+            throw e
         } catch (e: PublicDataException) {
             gusFailure = e
             throw e

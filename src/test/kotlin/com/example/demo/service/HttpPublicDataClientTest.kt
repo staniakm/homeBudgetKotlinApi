@@ -52,11 +52,21 @@ class HttpPublicDataClientTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = [201, 204, 404, 429, 500])
+    @ValueSource(ints = [201, 204, 403, 429, 500, 503])
     fun `should fail for a status other than 200`(status: Int) {
         serve("/file", status, if (status == 204) ByteArray(0) else "[]".toByteArray())
 
-        shouldThrow<PublicDataException> { client.get(uri("/file")) }
+        val failure = shouldThrow<PublicDataException> { client.get(uri("/file")) }
+
+        // Only 404 means that just this address has no data.
+        (failure is PublicDataNotFoundException) shouldBe false
+    }
+
+    @Test
+    fun `should report missing data for status 404`() {
+        serve("/file", 404, "[]".toByteArray())
+
+        shouldThrow<PublicDataNotFoundException> { client.get(uri("/file")) }
     }
 
     @Test

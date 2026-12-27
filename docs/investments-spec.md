@@ -201,7 +201,7 @@ Przykłady kroku 4 (brutto / podatek / netto lub kwota na konto):
   - GUS, cały rok: błędny JSON, inny wskaźnik, rok lub sposób prezentacji, powtórzony miesiąc,
   - GUS, pojedyncza wartość: poza 90-130, więcej niż 1 miejsce po przecinku, szacunek lub prognoza, brak poprzedniego miesiąca lub zmiana względem niego ponad 4 p.p.,
   - stopa z marżą ponad 100% lub z więcej niż 4 miejscami po przecinku.
-- Połączenie do 5 s, odpowiedź do 10 s, tylko status 200, bez przekierowań, najwyżej 1 MB. Błąd zapytania kończy pytanie tego źródła w przebiegu, drugie działa dalej. Między zapytaniami do GUS jest co najmniej 250 ms.
+- Połączenie do 5 s, odpowiedź do 10 s, tylko status 200, bez przekierowań, najwyżej 1 MB. Błąd zapytania kończy pytanie tego źródła w przebiegu, drugie działa dalej. Wyjątek: 404 z GUS oznacza brak danych tylko tego roku, pozostałe lata są nadal pobierane, a ten rok nie jest drugi raz pytany w przebiegu. 429, 5xx, inne statusy, przekroczony czas i błędy połączenia zatrzymują całe źródło. Między zapytaniami do GUS jest co najmniej 250 ms.
 - `periods[].rateSource` w odpowiedziach obligacji: null (brak stopy), `MANUAL`, `NBP` lub `GUS`. Stopa zmieniona przez `PUT /rates`, także na tę samą wartość, staje się ręczna.
 - Baza: kolumna `bond_period.rate_source` w `db/bonds.sql`. Istniejące bazy lokalne wymagają dodania kolumny lub odtworzenia tabel.
 - Gdy stopa pojawi się po dacie wypłaty, zaległa wypłata jest księgowana raz, z właściwą datą (krok 4).

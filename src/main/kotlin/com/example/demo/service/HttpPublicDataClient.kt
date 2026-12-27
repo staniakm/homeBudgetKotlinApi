@@ -37,6 +37,7 @@ class HttpPublicDataClient : PublicDataClient {
             Thread.currentThread().interrupt()
             throw PublicDataException("Reading of $uri was interrupted")
         }
+        if (response.statusCode() == 404) throw PublicDataNotFoundException("Status 404 from $uri")
         if (response.statusCode() != 200) throw PublicDataException("Status ${response.statusCode()} from $uri")
         return response.body()
     }
