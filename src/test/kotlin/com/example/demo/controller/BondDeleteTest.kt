@@ -310,6 +310,17 @@ class BondDeleteTest : BondHttpTest() {
         balance() shouldBeEqualComparingTo BigDecimal("5000.00")
     }
 
+    @Test
+    fun `should return purchase price to account with negative balance`() {
+        buy("TOS", 10, "4.40", "2026-12-26", fee = "1.00", price = "99.90")
+        setBalance("-1500.00")
+
+        delete(1).statusCode.value() shouldBe 200
+
+        balance() shouldBeEqualComparingTo BigDecimal("-501.00")
+        storedBonds() shouldBe emptyList()
+    }
+
     /** 10 TOS for 99.90, so 999.00 leaves the account when it is deducted. */
     private fun buyTos(purchaseDate: String = "2026-12-26", deductFromAccount: Boolean? = null) = buy(
         "TOS", 10, "4.40", purchaseDate, fee = "1.00", price = "99.90", deductFromAccount = deductFromAccount

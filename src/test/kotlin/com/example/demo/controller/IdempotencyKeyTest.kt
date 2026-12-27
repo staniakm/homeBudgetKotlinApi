@@ -466,6 +466,20 @@ class IdempotencyKeyTest : IdempotencyKeyHttpTest() {
         count("bond") shouldBe 0
     }
 
+    @Test
+    fun `should return remaining units when purchase is repeated after partial redemption`() {
+        buyRedeemableBond()
+        ok(postRedemption(1, redemptionJson("4", "100.00"), K2))
+
+        val repeated = ok(postBond(bondJson(), K1))
+
+        repeated["id"].asLong() shouldBe 1
+        repeated["quantity"].asInt() shouldBe 6
+        assertBalance("4401.00")
+        count("bond") shouldBe 1
+        count("bond_redemption") shouldBe 1
+    }
+
     companion object {
         private const val NO_MONEY = "Account does not exist or has insufficient funds"
         private const val TEN = "abcdefghij"

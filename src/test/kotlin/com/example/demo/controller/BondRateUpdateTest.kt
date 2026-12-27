@@ -2,12 +2,16 @@ package com.example.demo.controller
 
 import com.example.demo.config.FakePublicDataClient.Companion.NBP_ARCHIVE
 import com.example.demo.config.FakePublicDataClient.Companion.NBP_CURRENT
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.ArrayNode
+import com.fasterxml.jackson.databind.node.ObjectNode
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldBeUnique
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.comparables.shouldBeEqualComparingTo
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldEndWith
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
@@ -390,5 +394,76 @@ class BondRateUpdateTest : BondRateHttpTest() {
 
         publicData.requests.shouldBeEmpty()
         storedData() shouldBe before
+    }
+
+    @Test
+    fun `should not fill rate of bond redeemed in full while the source is being read`() {
+        buyInflationBond()
+        publicData.beforeResponse = {
+            publicData.beforeResponse = {}
+            bodyOf(redeem(1, redemptionJson("10", "100.00")))
+        }
+
+        updateOn("2026-12-20")
+
+        rate(2) shouldBe "2 - -"
+        storedBonds() shouldBe listOf("10 2026-12-20")
+        balance() shouldBeEqualComparingTo BigDecimal("50000.00")
+        incomes().shouldBeEmpty()
+    }
+
+    @Test
+    fun `should book late interest only for units held on payment day after partial redemption`() {
+        buyMonthlyBondInOctober()
+        settleOn("2026-11-16")
+        on("2026-12-20") { bodyOf(redeem(1, redemptionJson("40", "99.70", "2026-12-10"))) }
+
+        repeat(2) { updateOn("2026-12-20") }
+
+        rate(2) shouldBe "2 3.75 NBP"
+        // 60 units: 18.60 gross, 19% rounded up is 3.54.
+        incomes() shouldBe listOf("2026-11-16 26.73 Odsetki: ROR1027", "2026-12-15 15.06 Odsetki: ROR1027")
+        balance() shouldBeEqualComparingTo BigDecimal("44029.79")
+    }
+
+    @Test
+    fun `should keep asking GUS for other years when data of one year is rejected`() {
+        repeat(2) { on("2026-01-10") { buy("COI", 10, "4.75", "2024-01-10", margin = "1.50", fee = "2.00") } }
+        val entries = ObjectMapper().readTree(publicData.text("gus-2024.json").removePrefix("\uFEFF")) as ArrayNode
+        entries.add(entries[0].deepCopy<ObjectNode>())
+        publicData.replace("gus-2024.json", entries.toString())
+
+        updateOn("2026-01-10")
+
+        listOf(1L, 2L).forEach {
+            rate(2, it) shouldBe "2 - -"
+            rate(3, it) shouldEndWith "GUS"
+        }
+        publicData.requests shouldContainExactlyInAnyOrder listOf("gus-2024.json", "gus-2025.json")
+    }
+
+    @Test
+    fun `should wait for final flag of January and fill March period before February ends`() {
+        on("2025-02-01") {
+            buy("COI", 10, "4.00", "2022-03-15", margin = "1.00", fee = "2.00")
+            bodyOf(putRates(1, 3 to "5.00"))
+        }
+        publishJanuary2025(flag = 29)
+
+        updateOn("2025-02-20")
+
+        rate(4) shouldBe "4 - -"
+
+        publishJanuary2025(flag = 36)
+        updateOn("2025-02-28")
+
+        rate(4) shouldBe "4 6.30 GUS"
+    }
+
+    private fun publishJanuary2025(flag: Int) {
+        val entries = ObjectMapper().readTree(publicData.text("gus-2025.json").removePrefix("\uFEFF")) as ArrayNode
+        val january = entries.first { it["id-okres"].asInt() == 247 }.deepCopy<ObjectNode>()
+        january.put("wartosc", BigDecimal("105.3")).put("id-flaga", flag)
+        publicData.replace("gus-2025.json", "[$january]")
     }
 }

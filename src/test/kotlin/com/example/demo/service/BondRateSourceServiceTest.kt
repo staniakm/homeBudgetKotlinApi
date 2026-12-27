@@ -2,12 +2,14 @@ package com.example.demo.service
 
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.longs.shouldBeGreaterThanOrEqual
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import java.net.URI
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -121,5 +123,49 @@ class BondRateSourceServiceTest {
         shouldThrow<PublicDataException> { service.nbpRate(LocalDate.of(2026, 3, 18)) }
 
         data.requests.count { it == "NBP archive" } shouldBe 1
+    }
+
+    @Test
+    fun `should space requests to GUS also between runs`() {
+        data.years[2024] = gusYear(2024, 10 to "105.0", 11 to "104.7")
+        data.years[2025] = gusYear(2025, 10 to "102.8", 11 to "102.5")
+        val times = mutableListOf<Long>()
+        val service = BondRateSourceService(object : PublicDataClient {
+            override fun get(uri: URI): ByteArray {
+                times.add(System.nanoTime())
+                return data.get(uri)
+            }
+        })
+
+        service.startRun()
+        service.cpi(YearMonth.of(2024, 11))
+        service.cpi(YearMonth.of(2025, 11))
+        service.startRun()
+        service.cpi(YearMonth.of(2024, 11))
+
+        times.size shouldBe 3
+        // A small margin for the precision of the timer.
+        times.zipWithNext { first, second -> (second - first) / 1_000_000 }
+            .forEach { it shouldBeGreaterThanOrEqual 240L }
+    }
+
+    @Test
+    fun `should ask again in the next run for a year which was missing`() {
+        val service = BondRateSourceService(data)
+        service.startRun()
+        shouldThrow<PublicDataException> { service.cpi(YearMonth.of(2023, 11)) }
+
+        data.years[2023] = gusYear(2023, 10 to "106.6", 11 to "106.6")
+        service.startRun()
+
+        service.cpi(YearMonth.of(2023, 11)) shouldEqualNumber "6.6"
+        data.gusRequests shouldBe listOf("GUS 1832 2023", "GUS 1832 2023")
+    }
+
+    @Test
+    fun `should reject a year when text follows the list`() {
+        val json = gusYear(2025, 10 to "102.8", 11 to "102.5") + "<html>error</html>".toByteArray()
+
+        shouldThrow<PublicDataException> { GusCpiParser.parse(json, 2025) }
     }
 }

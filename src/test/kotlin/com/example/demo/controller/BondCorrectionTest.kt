@@ -181,6 +181,34 @@ class BondCorrectionTest : BondHttpTest() {
         storedData() shouldBe before
     }
 
+    @Test
+    fun `should correct the same income again when second late redemption is entered`() {
+        settleMonthlyInterest()
+        setTime("2026-12-20T12:00:00Z")
+        bodyOf(redeem(1, redemptionJson("40", "99.70", "2026-12-10")))
+
+        bodyOf(redeem(1, redemptionJson("50", "99.70", "2026-12-10")))
+
+        // 10 units are left: 3.30 gross, 0.63 tax.
+        incomes() shouldBe listOf("2026-12-15 2.67 Odsetki: ROR1027")
+        settledPeriods() shouldBe listOf("1 2 2026-12-15 3.30 0.63 2.67")
+        balance() shouldBeEqualComparingTo BigDecimal("48975.67")
+    }
+
+    @Test
+    fun `should correct rate with units held on payment day when some were redeemed later`() {
+        settleMonthlyInterest()
+        bodyOf(redeem(1, redemptionJson("40", "99.70", "2026-12-20")))
+        balance() shouldBeEqualComparingTo BigDecimal("44014.73")
+
+        bodyOf(putRates(1, 2 to "4.80"))
+
+        // All 100 units were held on 2026-12-15: 40.00 gross, 7.60 tax.
+        incomes() shouldBe listOf("2026-12-15 32.40 Odsetki: ROR1027")
+        settledPeriods() shouldBe listOf("1 2 2026-12-15 40.00 7.60 32.40")
+        balance() shouldBeEqualComparingTo BigDecimal("44020.40")
+    }
+
     /** Both requests change the interest of period 2. */
     private fun send(change: String): TestHttpResponse<String> =
         if (change == "redeem") redeem(1, redemptionJson("40", "99.70", "2026-12-10")) else putRates(1, 2 to "4.20")
