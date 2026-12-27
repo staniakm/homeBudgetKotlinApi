@@ -17,6 +17,7 @@ import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.SQLException
+import java.time.LocalDate
 
 class BondScriptTest : IntegrationTest() {
 
@@ -185,6 +186,36 @@ class BondScriptTest : IntegrationTest() {
     }
 
     @Test
+    fun `should allow only one redemption at maturity for each bond`() {
+        createAccount()
+        repeat(2) { insert("bond", BOND) }
+        val atMaturity = REDEMPTION + matured(10, BigDecimal("1.90"))
+        insert("bond_redemption", atMaturity)
+        insert("bond_redemption", REDEMPTION)
+        insert("bond_redemption", atMaturity + ("bond_id" to 2))
+
+        errorOf { insert("bond_redemption", atMaturity) } shouldBe UNIQUE_VIOLATION
+    }
+
+    @Test
+    fun `should accept only existing income and keep it from being deleted`() {
+        createAccount()
+        insert("bond", BOND)
+        val period = PERIOD + settled(10, BigDecimal("1.90"))
+        val redemption = REDEMPTION + matured(10, BigDecimal("1.90"))
+
+        errorOf { insert("bond_period", period + ("income_id" to 99)) } shouldBe FOREIGN_KEY_VIOLATION
+        errorOf { insert("bond_redemption", redemption + ("income_id" to 99)) } shouldBe FOREIGN_KEY_VIOLATION
+
+        testDataBuilder.incomeWithId(2, 1, BigDecimal("8.10"), LocalDate.of(2027, 12, 10))
+        insert("bond_period", period + ("income_id" to 1))
+        insert("bond_redemption", redemption + ("income_id" to 2))
+        listOf(1, 2).forEach { id ->
+            errorOf { jdbcTemplate.update("delete from income where id = $id") } shouldBe FOREIGN_KEY_VIOLATION
+        }
+    }
+
+    @Test
     fun `should allow several redemptions of one bond on one day`() {
         createAccount()
         insert("bond", BOND)
@@ -206,6 +237,7 @@ class BondScriptTest : IntegrationTest() {
     private fun createAccount() {
         testDataBuilder.accountOwner(1, "owner1")
         testDataBuilder.account(1, BigDecimal("1000.00"))
+        testDataBuilder.incomeWithId(1, 1, BigDecimal("8.10"), LocalDate.of(2027, 1, 10))
     }
 
     private fun insert(table: String, row: Map<String, Any?>) {
@@ -371,8 +403,8 @@ class BondScriptTest : IntegrationTest() {
             case("payout 0", "payout" to 0),
             case("at maturity, with interest and tax", *matured(10, BigDecimal("1.90"))),
             case("at maturity, with interest 0 and tax 0", *matured(0, 0)),
-            // The discount is taxed as well, so the tax can be higher than the interest.
-            case("at maturity, with tax above interest", *matured(1, BigDecimal("1.01")))
+            case("at maturity, with tax equal to interest", *matured(1, 1)),
+            case("at maturity, with income", *matured(10, BigDecimal("1.90")), "income_id" to 1)
         )
 
         @JvmStatic
@@ -387,7 +419,9 @@ class BondScriptTest : IntegrationTest() {
             case("interest without tax", *matured(10, null)),
             case("tax without interest", "tax" to 1),
             case("price together with interest and tax", "gross_interest" to 10, "tax" to 1),
-            case("neither price nor interest", "price" to null)
+            case("neither price nor interest", "price" to null),
+            case("tax above interest", *matured(1, BigDecimal("1.01"))),
+            case("early, with income", "income_id" to 1)
         )
 
         @JvmStatic
@@ -399,7 +433,8 @@ class BondScriptTest : IntegrationTest() {
             case("one day long", "end_date" to "2026-12-11"),
             case("settled", *settled(10, BigDecimal("1.90"))),
             case("settled with interest 0 and tax 0", *settled(0, 0)),
-            case("settled with tax equal to interest", *settled(1, 1))
+            case("settled with tax equal to interest", *settled(1, 1)),
+            case("settled, with income", *settled(10, BigDecimal("1.90")), "income_id" to 1)
         )
 
         @JvmStatic
@@ -419,7 +454,8 @@ class BondScriptTest : IntegrationTest() {
             case("settled without rate", "annual_rate" to null, *settled(10, 1)),
             case("negative tax", *settled(10, BigDecimal("-0.01"))),
             case("negative interest and tax", *settled(-1, -1)),
-            case("tax above interest", *settled(1, BigDecimal("1.01")))
+            case("tax above interest", *settled(1, BigDecimal("1.01"))),
+            case("not settled, with income", "income_id" to 1)
         )
     }
 }

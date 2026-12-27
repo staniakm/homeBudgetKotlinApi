@@ -2,6 +2,7 @@ package com.example.demo.controller
 
 import com.example.demo.IntegrationTest
 import com.example.demo.TestHttpResponse
+import com.example.demo.service.BondSettlementService
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.assertions.withClue
@@ -22,6 +23,9 @@ abstract class BondHttpTest : IntegrationTest() {
 
     @Autowired
     protected lateinit var jdbcTemplate: JdbcTemplate
+
+    @Autowired
+    protected lateinit var bondSettlementService: BondSettlementService
 
     protected val objectMapper = ObjectMapper()
 
@@ -67,6 +71,47 @@ abstract class BondHttpTest : IntegrationTest() {
         setTime("2025-06-10T12:00:00Z")
         return buy("TOS", 3, "4.40", "2025-06-10", fee = "1.00").also { setTime(TODAY) }
     }
+
+    /** 100 ROR recorded on 2026-12-01, so the interest of period 1 is history. The time goes back to today. */
+    protected fun buyMonthlyBondRecordedInDecember(purchaseDate: String = "2026-10-12") {
+        on("2026-12-01") { buy("ROR", 100, "4.00", purchaseDate, margin = "0", fee = "0.50") }
+        setTime(TODAY)
+    }
+
+    /** 10 TOS that mature on Monday 2026-12-28. */
+    protected fun buyMaturingYearlyBond() = buy("TOS", 10, "4.40", "2023-12-28", fee = "1.00")
+
+    /** 10 EDO that mature on Monday 2026-12-28. Only the rate of the last period is missing. */
+    protected fun buyLongBondWithoutLastRate() {
+        buy("EDO", 10, "6.80", "2016-12-28", margin = "2.00", fee = "2.00", price = "99.90")
+        bodyOf(putRates(1, *(2..9).map { it to "5.00" }.toTypedArray()))
+    }
+
+    /** The time stays on the given day. */
+    protected fun <T> on(date: String, action: () -> T): T {
+        setTime("${date}T12:00:00Z")
+        return action()
+    }
+
+    protected fun settleOn(date: String) = on(date) { bondSettlementService.settleDue() }
+
+    protected fun setBalance(balance: String) {
+        jdbcTemplate.update("update account set money = ? where id = 1", BigDecimal(balance))
+    }
+
+    /** Skips the settlement that follows a change of rates through the API. */
+    protected fun setRateInDatabase(bondId: Long, number: Int, rate: String) {
+        jdbcTemplate.update(
+            "update bond_period set annual_rate = ? where bond_id = ? and number = ?", BigDecimal(rate), bondId, number
+        ) shouldBe 1
+    }
+
+    /** Answer to a change of rates of a bond without any units left. */
+    protected fun assertClosedAnswer(bond: JsonNode) = assertJson(
+        bond,
+        """{"id":1,"quantity":0,"nominalValue":0.00,"missingRates":[],
+            "valuation":{"accruedInterest":0.00,"currentValue":0.00,"ifRedeemedToday":null}}"""
+    )
 
     protected fun redeem(id: Long, json: String): TestHttpResponse<String> =
         send(HttpMethod.POST, "$BONDS_URL/$id/redeem", json)
@@ -116,11 +161,21 @@ abstract class BondHttpTest : IntegrationTest() {
         String::class.java
     ).map { it.toString() }
 
+    /** Bond, number, date, gross interest, tax and booked income of every settled period. */
+    protected fun settledPeriods(): List<String> = jdbcTemplate.queryForList(
+        """select concat_ws(' ', p.bond_id, p.number, p.settled_date, p.gross_interest, p.tax,
+            coalesce(i.value::text, '-')) from bond_period p left join income i on i.id = p.income_id
+            where p.settled_date is not null order by p.bond_id, p.number""",
+        String::class.java
+    ).map { it.toString() }
+
     /** Rows of every table that a bond operation could change. */
     protected fun storedData(): Map<String, List<Map<String, Any?>>> =
         listOf("bond", "bond_period", "bond_redemption", "account", "income").associateWith { table ->
             jdbcTemplate.queryForList("select * from $table order by id")
         }
+
+    protected fun assertJson(actual: JsonNode, expected: String) = assertJson(actual, objectMapper.readTree(expected))
 
     // Every expected field must be present, also when it is null. Later steps may add fields, so others are allowed.
     protected fun assertJson(actual: JsonNode, expected: JsonNode, path: String = "bond") {

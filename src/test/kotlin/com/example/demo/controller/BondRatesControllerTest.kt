@@ -175,11 +175,11 @@ class BondRatesControllerTest : BondHttpTest() {
     fun `should reject rates of unknown bond`() {
         buyYearlyBond()
 
-        assertRejected(99, ratesJson(2 to "4.10"), NO_ACTIVE_BOND)
+        assertRejected(99, ratesJson(2 to "4.10"), "Bond does not exist")
     }
 
     @Test
-    fun `should reject rates of redeemed bond`() {
+    fun `should change rates of redeemed bond`() {
         buyYearlyBond()
         jdbcTemplate.update(
             """insert into bond_redemption (bond_id, redemption_date, quantity, price, payout)
@@ -187,31 +187,15 @@ class BondRatesControllerTest : BondHttpTest() {
         ) shouldBe 1
         jdbcTemplate.update("update bond set closed_date = '2026-12-20' where id = 1") shouldBe 1
 
-        assertRejected(1, ratesJson(2 to "4.10"), NO_ACTIVE_BOND)
-    }
+        assertClosedAnswer(objectMapper.readTree(bodyOf(putRates(1, 2 to "4.10"))))
 
-    @Test
-    fun `should reject change of settled period and allow change of next one`() {
-        buyMonthlyBond()
-        settleFirstPeriod()
-
-        assertRejected(1, ratesJson(1 to "4.25"), "Period 1 is already settled")
-        assertRejected(1, ratesJson(2 to "3.90", 1 to "4.25"), "Period 1 is already settled")
-
-        bodyOf(putRates(1, 2 to "3.90"))
-        assertRates(1, 1 to "4.00", 2 to "3.90")
+        findClosed().single()["periods"][1]["annualRate"].decimalValue() shouldBeEqualComparingTo BigDecimal("4.10")
+        storedBonds() shouldBe listOf("10 2026-12-20")
     }
 
     private fun buyMonthlyBond() = buy("ROR", 100, "4.00", "2026-10-15", margin = "0", fee = "0.50")
 
     private fun buyYearlyBond() = buy("COI", 10, "6.00", "2025-03-10", margin = "1.50", fee = "2.00")
-
-    private fun settleFirstPeriod() {
-        jdbcTemplate.update(
-            """update bond_period set settled_date = '2026-11-15', gross_interest = 33.00, tax = 6.27
-                where bond_id = 1 and number = 1"""
-        ) shouldBe 1
-    }
 
     // Periods that are not given must have no rate.
     private fun assertRates(bondId: Long, vararg expected: Pair<Int, String>) {
@@ -241,7 +225,6 @@ class BondRatesControllerTest : BondHttpTest() {
     }
 
     companion object {
-        private const val NO_ACTIVE_BOND = "Bond does not exist or is already redeemed"
         private const val RATE = "Annual rate must be between 0 and 100, with up to 4 decimal places"
 
         private fun rejected(description: String, message: String, vararg rates: Pair<Int, String>): Arguments =

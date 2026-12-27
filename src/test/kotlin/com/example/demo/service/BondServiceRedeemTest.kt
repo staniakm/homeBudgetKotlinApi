@@ -5,6 +5,7 @@ import com.example.demo.entity.Account
 import com.example.demo.entity.AccountIncomeRequest
 import com.example.demo.entity.Bond
 import com.example.demo.entity.BondPeriod
+import com.example.demo.entity.BondSettlement
 import com.example.demo.entity.BondType
 import com.example.demo.entity.ClosedBond
 import com.example.demo.entity.RedeemBondRequest
@@ -33,7 +34,6 @@ private const val FUTURE_MESSAGE = "Redemption date cannot be in the future"
 private const val NOT_ACTIVE_MESSAGE = "Bond does not exist or is already redeemed"
 private const val NOT_RECORDED_MESSAGE = "Redemption date cannot be before the bond was recorded"
 private const val MATURED_MESSAGE = "Bond has already matured"
-private const val SETTLED_MESSAGE = "Period 2 is already settled"
 private const val MISSING_RATE_MESSAGE = "Rate of period 2 is missing"
 private const val NO_ACCOUNT_MESSAGE = "Account does not exist"
 
@@ -47,20 +47,19 @@ class BondServiceRedeemTest {
 
     private var bond = edo()
     private var accountExists = true
-    private var closedDate: LocalDate? = null
-    private val settledPeriods = mutableSetOf<Int>()
+    private var redeemedAtMaturity = false
+    private var correctionFailure: RuntimeException? = null
+    private val corrections = mutableListOf<Long>()
     private val redemptions = mutableListOf<ClosedBond>()
 
     // Answers are used instead of any(), which returns null and breaks non-null Kotlin parameters.
     private val bondRepository = mock(BondRepository::class.java, Answer<Any?> { call ->
         when (call.method.name) {
-            "findActiveForUpdate" -> remainingBond().takeIf { call.getArgument<Long>(0) == bondId && closedDate == null }
+            "findForUpdate" -> remainingBond().takeIf { call.getArgument<Long>(0) == bondId }
             "findRedemptions" -> redemptions.map { RedeemedUnits(it.redemptionDate, it.quantity) }
-            "findSettledPeriodNumbers" -> settledPeriods.toSet()
             "createRedemption" -> saveRedemption(
                 call.getArgument(1), call.getArgument(2), call.getArgument(3), call.getArgument(4)
             )
-            "close" -> (closedDate == null).also { closedDate = call.getArgument(1) }
             "findClosed" -> redemptions.toList()
             "findClosedByRedemptionId" -> redemptions.find { it.redemptionId == call.getArgument<Long>(0) }
             else -> RETURNS_DEFAULTS.answer(call)
@@ -76,7 +75,20 @@ class BondServiceRedeemTest {
         }
     })
 
-    private val service = BondService(bondRepository, accountRepository, clock)
+    private val bondPayoutService = mock(BondPayoutService::class.java, Answer<Any?> { call ->
+        if (call.method.name == "correct") {
+            corrections += call.getArgument<Long>(0)
+            // The redemption is already saved, but the response has not been read yet.
+            mockingDetails(bondRepository).invocations.last { it.method.name in redemptionCalls }.method.name shouldBe
+                "createRedemption"
+            correctionFailure?.let { throw it }
+        }
+        null
+    })
+
+    private val redemptionCalls = setOf("createRedemption", "findClosedByRedemptionId")
+
+    private val service = BondService(bondRepository, accountRepository, clock, bondPayoutService)
 
     // Money.
 
@@ -87,12 +99,13 @@ class BondServiceRedeemTest {
 
         shouldHaveSaved("2026-12-26", 20, "110.81", "2216.2")
         accountCalls() shouldBe listOf(credit("1998"), income("218.2", "2026-12-26", "Odsetki: EDO0834"))
-        closedDate shouldBe null
-        result shouldBe redemptions.single()
+        result.maturityPaymentDate shouldBe LocalDate.of(2034, 8, 21) // the bond matures on Sunday
+        result.copy(maturityPaymentDate = null) shouldBe redemptions.single()
+        corrections shouldBe listOf(bondId)
     }
 
     @Test
-    fun `should close bond when the rest is redeemed`() {
+    fun `should refuse further redemption when the rest is redeemed`() {
         // Example 2: 30 x 110.90 = 3327.00, cost 30 x 99.90 = 2997.00
         redeem("20", "110.81")
         redeem("30", "110.90")
@@ -102,7 +115,6 @@ class BondServiceRedeemTest {
             credit("1998"), income("218.2", "2026-12-26", "Odsetki: EDO0834"),
             credit("2997"), income("330", "2026-12-26", "Odsetki: EDO0834")
         )
-        closedDate shouldBe LocalDate.of(2026, 12, 26)
         shouldRefuse(NOT_ACTIVE_MESSAGE, "1", "110.90")
     }
 
@@ -115,7 +127,6 @@ class BondServiceRedeemTest {
 
         shouldHaveSaved("2026-12-26", 40, "99.62", "3984.8")
         accountCalls() shouldBe listOf(credit("3984.8"))
-        closedDate shouldBe null
     }
 
     // Bought for 99.90 each, 20 redeemed: cost 1998.00.
@@ -226,10 +237,25 @@ class BondServiceRedeemTest {
         shouldRefuse("Quantity must be a whole number between 1 and 30", "31", "110.90")
         redeem("29", "110.90")
         shouldRefuse("Quantity must be a whole number between 1 and 1", "2", "110.90")
-        closedDate shouldBe null
         redeem("1", "110.90")
 
-        closedDate shouldBe LocalDate.of(2026, 12, 26)
+        redemptions.map { it.quantity } shouldBe listOf(20, 29, 1)
+    }
+
+    // K2: the remaining bonds have already been redeemed at maturity by the application.
+    @Test
+    fun `should ignore automatic redemption at maturity when limiting quantity`() {
+        bond = bond(BondType.TOS, "2025-06-10", "4.40;4.40;4.40", quantity = 10)
+        clock.setTime("2028-07-01T00:00:00Z")
+        redeemedAtMaturity = true
+
+        shouldRefuse("Quantity must be a whole number between 1 and 10", "11", "109.00", "2028-05-10")
+        redeem("4", "109.00", "2028-05-10")
+        accountCalls() shouldBe listOf(credit("400"), income("36", "2028-05-10", "Odsetki: TOS0628"))
+
+        shouldRefuse("Quantity must be a whole number between 1 and 6", "7", "109.00", "2028-05-10")
+        redeem("6", "109.00", "2028-05-10")
+        shouldRefuse(NOT_ACTIVE_MESSAGE, "1", "109.00", "2028-05-10")
     }
 
     // Dates.
@@ -291,23 +317,11 @@ class BondServiceRedeemTest {
     }
 
     @Test
-    fun `should report price range before settled period`() {
-        // Estimated value on 2026-12-14: 100 x (1 + 4% x 2 / (31 x 12)) = 100.02, so 80.016 and 150.03
-        bond = rorFromExample4("4.00;4.00")
-        settledPeriods += 2
+    fun `should report price range before missing rate`() {
+        // Estimated value on 2026-12-15: 100 x (1 + 4% x 3 / (31 x 12)) = 100.03, so 80.024 and 150.045
+        bond = rorFromExample4("4.00")
 
-        shouldRefuse("Redemption price must be between 80.02 and 150.03", "40", "199.24", "2026-12-14")
-    }
-
-    @Test
-    fun `should report settled period before missing rate`() {
-        // 40 bonds redeemed on 2027-01-20 have interest for period 3, paid on 2027-01-12, whose rate is missing.
-        clock.setTime("2027-01-26T00:00:00Z")
-        bond = rorFromExample4("4.00;4.00")
-        redeem("40", "99.82", "2027-01-20")
-        settledPeriods += 2
-
-        shouldRefuse(SETTLED_MESSAGE, "60", "99.82", "2026-12-14")
+        shouldRefuse("Redemption price must be between 80.03 and 150.04", "100", "199.24", "2026-12-15")
     }
 
     @Test
@@ -322,15 +336,18 @@ class BondServiceRedeemTest {
 
     // Period 2 ends on Saturday 2026-12-12 and is paid on Monday 2026-12-14.
     @Test
-    fun `should refuse redemption until payment date of settled period`() {
-        bond = rorFromExample4("4.00;4.00;4.00")
-        settledPeriods += 2
+    fun `should accept redemption before payment date of settled period`() {
+        val settlement = BondSettlement(
+            LocalDate.of(2026, 12, 14), BigDecimal("33.00"), BigDecimal("6.27"), BigDecimal("26.73")
+        )
+        bond = rorFromExample4("4.00;4.00;4.00").let { ror ->
+            ror.copy(periods = ror.periods.map { if (it.number == 2) it.copy(settlement = settlement) else it })
+        }
 
-        shouldRefuse(SETTLED_MESSAGE, "40", "99.82", "2026-12-12")
-        shouldRefuse(SETTLED_MESSAGE, "40", "99.82", "2026-12-14")
-        redeem("40", "99.82", "2026-12-15")
+        val result = redeem("40", "99.82", "2026-12-12")
 
-        redemptions.size shouldBe 1
+        result.periods[1].settlement shouldBe settlement
+        corrections shouldBe listOf(bondId)
     }
 
     @ParameterizedTest
@@ -341,7 +358,6 @@ class BondServiceRedeemTest {
         shouldRefuse(MISSING_RATE_MESSAGE, "100", "99.82", "2026-12-15")
 
         redeem("40", "99.82", "2026-12-15")
-        closedDate shouldBe null
         shouldRefuse(MISSING_RATE_MESSAGE, "60", "99.82", "2026-12-14")
     }
 
@@ -354,11 +370,10 @@ class BondServiceRedeemTest {
 
         // 100 x 99.82
         accountCalls() shouldBe listOf(credit("9982"))
-        closedDate shouldBe LocalDate.of(2026, 12, 14)
     }
 
     @Test
-    fun `should count all redemptions and close with the latest date`() {
+    fun `should require rate for bonds of an earlier redemption`() {
         // Example 7
         bond = rorFromExample4("4.00")
         redeem("40", "99.82", "2026-12-15")
@@ -367,7 +382,7 @@ class BondServiceRedeemTest {
         bond = rorFromExample4("4.00;4.00")
         redeem("60", "99.82", "2026-11-05")
 
-        closedDate shouldBe LocalDate.of(2026, 12, 15)
+        redemptions.map { it.quantity } shouldBe listOf(40, 60)
     }
 
     @Test
@@ -379,7 +394,7 @@ class BondServiceRedeemTest {
         shouldRefuse(MISSING_RATE_MESSAGE, "10", "100.00", "2026-08-21")
         redeem("10", "100.00", "2026-08-20")
 
-        closedDate shouldBe LocalDate.of(2026, 8, 20)
+        redemptions.single().quantity shouldBe 10
     }
 
     @ParameterizedTest
@@ -389,7 +404,7 @@ class BondServiceRedeemTest {
 
         redeem("10", "110.00", "2026-12-20")
 
-        closedDate shouldBe LocalDate.of(2026, 12, 20)
+        redemptions.single().quantity shouldBe 10
     }
 
     // Period 4 ends on Saturday 2026-12-12 and is paid on Monday 2026-12-14.
@@ -406,7 +421,7 @@ class BondServiceRedeemTest {
 
         redeem("100", "99.82", "2026-12-20")
 
-        closedDate shouldBe LocalDate.of(2026, 12, 20)
+        redemptions.single().quantity shouldBe 100
     }
 
     // Repositories.
@@ -419,13 +434,22 @@ class BondServiceRedeemTest {
         shouldThrow<IllegalArgumentException> { redeem("20", "99.00") }.message shouldBe NO_ACCOUNT_MESSAGE
 
         accountCalls().filter { it.first() == "addIncome" } shouldBe emptyList()
+        corrections shouldBe emptyList()
+    }
+
+    @Test
+    fun `should fail when payouts cannot be corrected`() {
+        correctionFailure = IllegalArgumentException("Income entry of EDO0834 was changed outside the application")
+
+        shouldThrow<IllegalArgumentException> { redeem("20", "110.81") }.message shouldBe
+            "Income entry of EDO0834 was changed outside the application"
     }
 
     @Test
     fun `should lock bond before reading anything else`() {
         redeem("20", "110.81")
 
-        mockingDetails(bondRepository).invocations.first().method.name shouldBe "findActiveForUpdate"
+        mockingDetails(bondRepository).invocations.first().method.name shouldBe "findForUpdate"
     }
 
     @Test
@@ -435,7 +459,8 @@ class BondServiceRedeemTest {
         val result = redeem("40", "99.82", "2026-12-14")
 
         result.periods.map { it.paymentDate } shouldBe paymentDatesFromExample4
-        result.copy(periods = bond.periods) shouldBe redemptions.single()
+        result.maturityPaymentDate shouldBe LocalDate.of(2027, 10, 12)
+        result.copy(periods = bond.periods, maturityPaymentDate = null) shouldBe redemptions.single()
     }
 
     @Test
@@ -450,8 +475,10 @@ class BondServiceRedeemTest {
         result.map { it.redemptionId } shouldBe listOf(2L, 1L)
         result[0].periods.map { it.paymentDate } shouldBe paymentDatesFromExample4
         result[1].periods.map { it.paymentDate } shouldBe List(10) { null }
-        result.map { closed -> closed.copy(periods = closed.periods.map { it.copy(paymentDate = null) }) } shouldBe
-            redemptions
+        result.map { it.maturityPaymentDate } shouldBe listOf(LocalDate.of(2027, 10, 12), LocalDate.of(2034, 8, 21))
+        result.map { closed ->
+            closed.copy(periods = closed.periods.map { it.copy(paymentDate = null) }, maturityPaymentDate = null)
+        } shouldBe redemptions
     }
 
     @Test
@@ -476,11 +503,13 @@ class BondServiceRedeemTest {
     private fun shouldRefuse(message: String, quantity: String, price: String, date: String? = null, id: Long = bondId) {
         val bondWrites = bondWrites()
         val accountCalls = accountCalls()
+        val correctionsBefore = corrections.toList()
 
         shouldThrow<IllegalArgumentException> { redeem(quantity, price, date, id) }.message shouldBe message
 
         bondWrites() shouldBe bondWrites
         accountCalls() shouldBe accountCalls
+        corrections shouldBe correctionsBefore
     }
 
     private fun shouldHaveSaved(date: String, quantity: Int, price: String, payout: String) {
@@ -511,7 +540,7 @@ class BondServiceRedeemTest {
     }
 
     private fun remainingBond(): Bond {
-        val remaining = bond.purchasedQuantity - redemptions.sumOf { it.quantity }
+        val remaining = if (redeemedAtMaturity) 0 else bond.purchasedQuantity - redemptions.sumOf { it.quantity }
         return bond.copy(quantity = remaining, nominalValue = BigDecimal("${remaining * 100}.00"))
     }
 

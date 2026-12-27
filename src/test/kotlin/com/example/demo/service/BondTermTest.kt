@@ -146,6 +146,16 @@ class BondTermTest {
         BondTerm.paymentDate(type, LocalDate.of(2026, 12, 14)) shouldBe null
     }
 
+    @ParameterizedTest(name = "matures {0}, paid {1}")
+    @CsvSource(
+        "2026-12-26,2026-12-28", // Saturday and a holiday
+        "2026-12-28,2026-12-28",
+        "2026-12-24,2026-12-28"
+    )
+    fun `should pay matured bond on the next working day`(maturityDate: LocalDate, paymentDate: LocalDate) {
+        BondTerm.maturityPaymentDate(maturityDate) shouldBe paymentDate
+    }
+
     private fun shouldHavePeriodEnds(type: BondType, purchaseDate: String, vararg ends: String) {
         val expected = ends.map { LocalDate.parse(it) }
 

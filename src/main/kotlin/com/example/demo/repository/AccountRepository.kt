@@ -68,6 +68,29 @@ class AccountRepository(private val helper: RepositoryHelper) {
         }
     }
 
+    /** Unlike [addIncome], does not change the balance. */
+    fun createIncome(income: AccountIncomeRequest): Int =
+        helper.insertWithReturnKeyJdbc(SqlQueries.CREATE_INCOME) {
+            setInt(1, income.accountId)
+            setBigDecimal(2, income.value)
+            setString(3, income.incomeDescription)
+            setDate(4, Date.valueOf(income.date))
+        }!!.toInt()
+
+    fun findIncomeValue(id: Int): BigDecimal? =
+        helper.jdbcQueryGetFirst(SqlQueries.GET_INCOME_VALUE, { setInt(1, id) }) { row, _ -> row.getBigDecimal("value") }
+
+    fun updateIncomeValue(id: Int, value: BigDecimal) {
+        helper.updateJdbc(SqlQueries.UPDATE_INCOME_VALUE) {
+            setBigDecimal(1, value)
+            setInt(2, id)
+        }
+    }
+
+    fun deleteIncome(id: Int) {
+        helper.updateJdbc(SqlQueries.DELETE_INCOME) { setInt(1, id) }
+    }
+
     @Transactional(transactionManager = "transactionManager")
     fun transferMoney(accountId: Int, value: BigDecimal, targetAccount: Int): Int {
         return helper.updateJdbc(UPDATE_ACCOUNT_WITH_NEW_AMOUNT) {

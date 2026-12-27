@@ -1,6 +1,6 @@
 # Specyfikacja: lokaty, obligacje, akcje, IKE/IKZE, cykliczne zakupy
 
-Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2026-12-26). Element 2 (obligacje) w toku: kroki 1-2 gotowe, następny krok 3. Odbiór po kroku 7.
+Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2026-12-26). Element 2 (obligacje) w toku: kroki 1-4 gotowe, następny krok 5. Odbiór po kroku 7.
 
 ## 1. Zasady pracy
 
@@ -25,7 +25,7 @@ Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2
 
 ## 3. Wspólne reguły
 
-- Operacja, na którą brakuje środków, jest odrzucana (400), a saldo się nie zmienia. Jedyny wyjątek: korekta po wykupie obligacji wpisanym z opóźnieniem (sekcja 5).
+- Operacja, na którą brakuje środków, jest odrzucana (400), a saldo się nie zmienia. Jedyny wyjątek: korekta obligacji po wykupie wpisanym z opóźnieniem lub po poprawie stopy (sekcja 5).
 - Zmiana salda i zapis operacji są w jednej transakcji. Ponowne uruchomienie rozliczenia niczego nie księguje drugi raz.
 - `deductFromAccount=false` pozwala dopisać coś, co już posiadasz, bez pomniejszania salda.
 - Odsetki netto trafiają do przychodów konta. Zwrot kapitału zmienia tylko saldo i nie jest przychodem.
@@ -98,7 +98,7 @@ Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2
 - Dzień wypłaty odsetek okresu to jego koniec, a gdy wypada w dzień wolny, najbliższy następny dzień roboczy. Dni wolne: soboty, niedziele i święta z ustawy o dniach wolnych od pracy (Dz.U. 2025 poz. 296); 24 grudnia dopiero od 1 lutego 2025 r. (Dz.U. 2024 poz. 1965).
 - ROR, DOR i COI: jeśli pieniądze z wykupu wpłynęły najpóźniej w dniu wypłaty odsetek, odsetki są już w cenie. Jeśli później, są wypłacane osobno, także za wykupione sztuki. Wynika to z dnia ustalenia praw w listach emisyjnych, przy założeniu wpływu szóstego dnia roboczego po dyspozycji. Znane ryzyko: spóźniony przelew policzy odsetki dwa razy.
 - Wykup wpisany po tym, jak aplikacja sama zaksięgowała odsetki lub wykup w terminie, koryguje te wypłaty w tej samej transakcji (krok 4).
-- Korekta przechodzi także przy braku środków, więc saldo może spaść poniżej zera. Dotyczy to tylko tej korekty.
+- Korekta przechodzi także przy braku środków, więc saldo może spaść poniżej zera. Dotyczy to tylko tej korekty i korekty po poprawie stopy.
 - Korekta zmienia pierwotny wpis przychodu i zachowuje jego datę.
 
 **Wymagania dla kroku 4** (automatyczne wypłaty i korekta wykupu wpisanego z opóźnieniem):
@@ -109,6 +109,33 @@ Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2
 - Korekta powstaje w tym samym commicie co automatyczne wypłaty.
 - Przykład 1: ROR 100 szt., 4,00%, zakup 2026-10-15, zaksięgowane odsetki z 2026-12-15: 26,73 netto. Dnia 12-20 wpisany wykup 40 szt. po 99,70 z datą 12-10: wpływ 3988,00; odsetki 26,73 → 16,03 (korekta -10,70); saldo łącznie +3977,30.
 - Przykład 2: TOS 10 szt. po 100, 4,40%, automatyczny wykup w terminie: brutto 137,90, podatek 26,21, na konto 1111,69. Potem wpisany wcześniejszy wykup 4 szt. po 109,00: wpływ 436,00, przychód 36,00. Pozostałe 6 szt.: brutto 82,74, podatek 15,73, na konto 667,01, przychód 111,69 → 67,01. Saldo łącznie -8,68; przy 5,00 na koncie schodzi do -3,68.
+
+**Automatyczne rozliczenie (krok 4):**
+- Odsetki okresu i wykup w terminie są księgowane z datą dnia wypłaty. Podatek to 19% kwoty brutto, w górę do grosza (Ordynacja podatkowa, art. 63 § 1a).
+- Wykup w terminie obejmuje ostatnie odsetki ROR, DOR i COI oraz dyskonto (100 zł minus cena zakupu) i ma jeden podatek od całości (ustawa o PIT, art. 24 ust. 24). Cena zakupu wraca jako zmiana salda, reszta po podatku jest przychodem.
+- Bez stopy nic się nie księguje. Wykup w terminie czeka na wszystkie potrzebne stopy, a obligacja pozostaje aktywna i pokazuje, których okresów brakuje. Po wpisaniu stopy zaległe wypłaty wchodzą od razu, każda raz.
+- Rozliczenie automatyczne tylko dopisuje brakujące wypłaty. Zaksięgowane kwoty zmienia wyłącznie wykup lub poprawa stopy przez użytkownika.
+- Gdy kwota wpisu przychodu została zmieniona ręcznie w bazie, korekta jest odrzucana.
+- „Dziś” to zawsze data w strefie Europe/Warsaw.
+- Rozliczenie działa po starcie i co 6 godzin, a dla jednej obligacji od razu po `PUT /rates` i `POST /redeem`. Obejmuje także obligacje zamknięte.
+- Rozliczenie, wykup i zmiana stopy blokują wiersz obligacji, potem konto, i po blokadzie czytają stan od nowa. Jedna obligacja to jedna transakcja; jej błąd trafia do logu i nie blokuje pozostałych. Przy `PUT` i `redeem` błąd rozliczenia odrzuca całe żądanie.
+- Korekta porównuje należne kwoty z zaksięgowanymi. Saldo zmienia różnica całej wypłaty: dla odsetek netto, dla wykupu w terminie cena zakupu + netto.
+  - 0 należnych sztuk: wpis przychodu znika, okres wraca do nierozliczonego, a automatyczny wykup w terminie jest wycofywany.
+  - Netto 0 przy posiadanych sztukach: rozliczone z tymi kwotami, bez wpisu przychodu.
+  - Netto rośnie z 0: nowy wpis przychodu z datą dnia wypłaty.
+- Ręcznie zmieniony wpis przychodu: błąd „Income entry of <seria> was changed outside the application”, bez zmian. Usunięcie wpisu blokuje klucz obcy.
+- API: `periods[].settlement` (null albo date, grossInterest, tax, netInterest; w ostatnim okresie ROR, DOR i COI zawsze null), `missingRates` (numery okresów wstrzymujących należną wypłatę), `maturityPaymentDate` (dzień wypłaty wykupu, także w `/closed`). Wykup w terminie ma w `/closed` cenę null, a grossInterest obejmuje odsetki i dyskonto. `PUT /rates` obligacji zamkniętej zwraca quantity 0 i ifRedeemedToday null; nieznane id: „Bond does not exist”.
+- Tabele: `income_id` (klucz obcy do `income`) w `bond_period` i `bond_redemption`; w `bond_redemption` warunek tax <= gross_interest i najwyżej jeden wykup w terminie na obligację. Krok 5 nie potrzebuje nowych kolumn.
+
+Przykłady kroku 4 (brutto / podatek / netto lub kwota na konto):
+- DOR 4,20%: 400 szt. 140,00 / 26,60 / 113,40; 140 szt. 49,00 / 9,31 / 39,69. Dwa zakupy tej samej serii osobno.
+- ROR kupiony 2025-12-26, koniec 2026-12-26 (sobota): wykup z datą 2026-12-28.
+- ROR 100 szt. po 99,90, ostatnia stopa 4,00%: 43,00 / 8,17, na konto 10024,83.
+- OTS 100 szt. po 99,90, 0%: 10,00 / 1,90, na konto 9998,10. OTS 10 szt., 2,00%: 5,00 / 0,95, na konto 1004,05. COI 10 szt. po 99,90, ostatnia stopa 5,00%: 51,00 / 9,69, na konto 1040,31.
+- EDO 10 szt. po 99,90, stopy 6,80% i 8 × 5,00%, okres 10 pusty, po terminie: aktywna, missingRates [10]. Po wpisaniu 5,00%: 657,80 / 124,99, na konto 1531,81. Poprawa na 6,00%: 673,60 / 127,99, na konto 1544,61, saldo +12,80.
+- Poprawa stopy DOR 400 szt. z 4,80% na 4,20%: 129,60 → 113,40 netto, saldo -16,20, ta sama data wpisu.
+- Obligacja zamknięta: ROR 100 szt., 4,00%, wypłata odsetek 2026-12-14, wykup całości z datą 12-15: 33,00 / 6,27 / 26,73 z datą 12-14.
+- Ten sam ROR z marżą 0 i stopą 0%: rozliczony z 0,00 bez wpisu. Zmiana na 4,00%: saldo +26,73 i nowy wpis. Powrót do 0%: -26,73, wpis znika, okres nadal rozliczony.
 
 **Wycena na dziś** (liczona na żywo, niezapisywana; wzory z listów emisyjnych z 2026 r.):
 - Wartość jednej sztuki jest zaokrąglana do grosza (połówka w górę), a potem mnożona przez liczbę sztuk. `r` to stopa okresu, `a` liczba dni od początku okresu do dziś (bez dziś), `D` rzeczywista liczba dni okresu.
@@ -131,7 +158,7 @@ Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2
 - Podgląd wykupu liczy odsetki do dziś; bank nalicza je jeszcze przez 5 dni roboczych od dyspozycji.
 - Podatek w podglądzie to 19% od zysku po opłacie, razem z dyskontem (100 zł minus cena zakupu), zaokrąglony w górę do grosza od całości. Decyzja użytkownika (2026-12-26): podatek liczy się od całej wypłacanej kwoty, a nie od sztuki; dotyczy to też księgowania w kroku 4.
 
-**Stopy okresów:** wpisuje się pełny procent roczny z marżą. Stopę można poprawić, dopóki okres nie jest rozliczony, ale nie można jej usunąć. Okres musi zaczynać się najpóźniej w następnym miesiącu, a stopa od drugiego okresu nie może być niższa niż marża. Stóp OTS i TOS się nie zmienia.
+**Stopy okresów:** wpisuje się pełny procent roczny z marżą. Stopę można poprawić także po zaksięgowaniu odsetek i po zamknięciu obligacji, ale nie można jej usunąć. Decyzja użytkownika (2026-12-26): wypłata jest wtedy przeliczana, pierwotny wpis przychodu dostaje nową kwotę ze starą datą, a saldo może spaść poniżej zera. Okres musi zaczynać się najpóźniej w następnym miesiącu, a stopa od drugiego okresu nie może być niższa niż marża. Stóp OTS i TOS się nie zmienia.
 
 **Ochrona przed podwójnym zapisem (krok 6):** dotyczy `POST /api/deposits`, `POST /api/bonds` i `POST /api/bonds/{id}/redeem` (powtórzony wykup części sztuk mógłby zapisać się drugi raz).
 - Klient może wysłać opcjonalny klucz żądania, np. w nagłówku `Idempotency-Key`. Bez klucza wszystko działa jak dotąd.
@@ -146,7 +173,10 @@ Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2
 - Wpis ręczny zostaje jako zabezpieczenie, najlepiej raz dla całej serii.
 - Widać, czy stopa została wpisana ręcznie, czy pobrana.
 - Do źródeł wysyłane jest tylko zapytanie o dane publiczne, bez informacji o użytkowniku i jego obligacjach.
-- Źródła danych i zasady ich użycia ustalimy w kontrakcie tego kroku.
+- ROR i DOR (listy emisyjne): stopa referencyjna NBP obowiązująca w 10. dniu roboczym przed 1. dniem miesiąca, w którym zaczyna się okres, plus marża. Stopa poniżej 0 liczy się jako 0.
+- COI, EDO, ROS i ROD: wskaźnik cen dla 12 miesięcy ogłoszony przez GUS w miesiącu poprzedzającym pierwszy miesiąc okresu, plus marża. Wskaźnik poniżej 0 liczy się jako 0.
+- Stopa okresu n jest wspólna dla całej serii.
+- Źródła danych i zasady ich użycia ustalimy w kontrakcie tego kroku. Stopy ogłasza też emitent (gov.pl/finanse/dlug-publiczny, obligacjeskarbowe.pl).
 - Gdy stopa pojawi się po dacie wypłaty, zaległa wypłata jest księgowana raz, z właściwą datą (krok 4).
 
 **API:** `GET /api/bonds`, `POST /api/bonds`, `PUT /api/bonds/{id}/rates`, `POST /api/bonds/{id}/redeem`, `GET /api/bonds/closed`, `DELETE /api/bonds/{id}`

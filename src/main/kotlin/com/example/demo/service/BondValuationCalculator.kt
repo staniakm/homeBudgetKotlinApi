@@ -34,7 +34,7 @@ object BondValuationCalculator {
             accruedInterest = accruedInterest,
             currentValue = bond.nominalValue + accruedInterest,
             estimated = neededPeriods.any { it.annualRate == null },
-            ifRedeemedToday = if (today < bond.maturityDate) redemption(bond, current, unitInterest, today) else null
+            ifRedeemedToday = if (today < bond.maturityDate && bond.quantity > 0) redemption(bond, current, unitInterest, today) else null
         )
     }
 

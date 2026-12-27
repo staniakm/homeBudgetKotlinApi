@@ -70,13 +70,25 @@ object SqlQueries {
     val CREATE_BOND_PERIOD: () -> String = { createBondPeriod() }
     val GET_BONDS: () -> String = { getBonds() }
     val GET_BOND_BY_ID: () -> String = { getBondById() }
-    val LOCK_ACTIVE_BOND: () -> String = { lockActiveBond() }
+    val LOCK_BOND: () -> String = { lockBond() }
+    val GET_DUE_BOND_IDS: () -> String = { getDueBondIds() }
     val GET_CLOSED_BONDS: () -> String = { getClosedBonds() }
     val GET_CLOSED_BOND_BY_REDEMPTION_ID: () -> String = { getClosedBondByRedemptionId() }
     val GET_BOND_REDEMPTIONS: () -> String = { getBondRedemptions() }
-    val GET_SETTLED_BOND_PERIODS: () -> String = { getSettledBondPeriods() }
+    val GET_BOND_PERIOD_INCOME_IDS: () -> String = { getBondPeriodIncomeIds() }
+    val SETTLE_BOND_PERIOD: () -> String = { settleBondPeriod() }
+    val UPDATE_BOND_SETTLEMENT: () -> String = { updateBondSettlement() }
+    val REMOVE_BOND_SETTLEMENT: () -> String = { removeBondSettlement() }
+    val GET_BOND_MATURITY_REDEMPTION: () -> String = { getBondMaturityRedemption() }
+    val CREATE_BOND_MATURITY_REDEMPTION: () -> String = { createBondMaturityRedemption() }
+    val UPDATE_BOND_MATURITY_REDEMPTION: () -> String = { updateBondMaturityRedemption() }
+    val REMOVE_BOND_MATURITY_REDEMPTION: () -> String = { removeBondMaturityRedemption() }
     val CREATE_BOND_REDEMPTION: () -> String = { createBondRedemption() }
-    val CLOSE_BOND: () -> String = { closeBond() }
+    val REFRESH_BOND_CLOSED_DATE: () -> String = { refreshBondClosedDate() }
+    val CREATE_INCOME: () -> String = { createIncome() }
+    val GET_INCOME_VALUE: () -> String = { getIncomeValue() }
+    val UPDATE_INCOME_VALUE: () -> String = { updateIncomeValue() }
+    val DELETE_INCOME: () -> String = { deleteIncome() }
     val UPDATE_BOND_RATE: () -> String = { updateBondRate() }
 
     private fun getSingleAssortmentById() = """select id, name, category from assortment where id = ?"""
@@ -158,7 +170,8 @@ object SqlQueries {
     private fun selectBondsWithPeriods() = """
         select b.id, b.account_id, b.type, b.series, remaining.quantity, remaining.quantity * 100.00 as nominal_value, b.quantity as purchased_quantity,
             b.purchase_price, b.purchase_date, b.maturity_date, b.recorded_date, b.margin, b.early_redemption_fee,
-            p.number, p.start_date, p.end_date, p.annual_rate
+            p.number, p.start_date, p.end_date, p.annual_rate,
+            p.settled_date, p.gross_interest as period_gross_interest, p.tax as period_tax
         from bond b join bond_period p on p.bond_id = b.id
             cross join lateral (select b.quantity - coalesce(sum(r.quantity), 0) as quantity from bond_redemption r where r.bond_id = b.id) remaining
     """.trimIndent()
@@ -168,14 +181,25 @@ object SqlQueries {
 
     private fun getBondById() = "${selectBondsWithPeriods()} where b.id = ? order by p.number"
 
-    private fun lockActiveBond() = """select id from bond where id = ? and closed_date is null for update"""
+    private fun lockBond() = """select id from bond where id = ? for update"""
+
+    // Interest of a closed bond may still be due, when it was redeemed after the payment day.
+    private fun getDueBondIds() = """
+        select b.id from bond b
+        where (b.closed_date is null and b.maturity_date <= ?)
+            or b.type in ('ROR', 'DOR', 'COI') and exists (
+                select 1 from bond_period p
+                where p.bond_id = b.id and p.settled_date is null and p.annual_rate is not null and p.end_date <= ?)
+        order by b.id
+    """.trimIndent()
 
     // Here the quantity is what was redeemed.
     private fun selectRedemptionsWithPeriods() = """
         select r.id as redemption_id, r.redemption_date, r.price, r.payout, r.gross_interest, r.tax, r.payout - b.purchase_price * r.quantity as net_profit,
             b.id, b.account_id, b.type, b.series, r.quantity, r.quantity * 100.00 as nominal_value, b.quantity as purchased_quantity,
             b.purchase_price, b.purchase_date, b.maturity_date, b.recorded_date, b.margin, b.early_redemption_fee,
-            p.number, p.start_date, p.end_date, p.annual_rate
+            p.number, p.start_date, p.end_date, p.annual_rate,
+            p.settled_date, p.gross_interest as period_gross_interest, p.tax as period_tax
         from bond_redemption r join bond b on b.id = r.bond_id join bond_period p on p.bond_id = b.id
     """.trimIndent()
 
@@ -183,19 +207,57 @@ object SqlQueries {
 
     private fun getClosedBondByRedemptionId() = "${selectRedemptionsWithPeriods()} where r.id = ? order by p.number"
 
-    private fun getBondRedemptions() = """select redemption_date, quantity from bond_redemption where bond_id = ? order by id"""
+    private fun getBondRedemptions() =
+        """select redemption_date, quantity from bond_redemption where bond_id = ? and price is not null order by id"""
 
-    private fun getSettledBondPeriods() =
-        """select number from bond_period where bond_id = ? and settled_date is not null"""
+    private fun getBondPeriodIncomeIds() =
+        """select number, income_id from bond_period where bond_id = ? and settled_date is not null"""
+
+    private fun settleBondPeriod() = """
+        update bond_period set settled_date = ?, gross_interest = ?, tax = ?, income_id = ?
+        where bond_id = ? and number = ? and settled_date is null
+    """.trimIndent()
+
+    private fun updateBondSettlement() = """
+        update bond_period set gross_interest = ?, tax = ?, income_id = ?
+        where bond_id = ? and number = ? and settled_date is not null
+    """.trimIndent()
+
+    private fun removeBondSettlement() = """
+        update bond_period set settled_date = null, gross_interest = null, tax = null, income_id = null
+        where bond_id = ? and number = ?
+    """.trimIndent()
+
+    private fun getBondMaturityRedemption() = """
+        select id, redemption_date, quantity, payout, gross_interest, tax, income_id
+        from bond_redemption where bond_id = ? and price is null
+    """.trimIndent()
+
+    private fun createBondMaturityRedemption() = """
+        insert into bond_redemption (bond_id, redemption_date, quantity, payout, gross_interest, tax, income_id)
+        values (?,?,?,?,?,?,?)
+    """.trimIndent()
+
+    private fun updateBondMaturityRedemption() = """
+        update bond_redemption set quantity = ?, payout = ?, gross_interest = ?, tax = ?, income_id = ?
+        where id = ? and price is null
+    """.trimIndent()
+
+    private fun removeBondMaturityRedemption() = """delete from bond_redemption where id = ? and price is null"""
 
     private fun createBondRedemption() = """
         insert into bond_redemption (bond_id, redemption_date, quantity, price, payout) values (?,?,?,?,?) returning id
     """.trimIndent()
 
-    private fun closeBond() = """update bond set closed_date = ? where id = ? and closed_date is null"""
+    private fun refreshBondClosedDate() = """
+        update bond b set closed_date = (
+            select case when sum(r.quantity) >= b.quantity then max(r.redemption_date) end
+            from bond_redemption r where r.bond_id = b.id)
+        where b.id = ?
+    """.trimIndent()
 
     private fun updateBondRate() = """
-        update bond_period set annual_rate = ? where bond_id = ? and number = ? and settled_date is null
+        update bond_period set annual_rate = ? where bond_id = ? and number = ?
     """.trimIndent()
 
     private fun createNewMediaType() = """insert into media_type(name) values (?)""".trimIndent()
@@ -223,6 +285,16 @@ object SqlQueries {
     private fun addAccountIncome() = """
         insert into income(account, value, description, date) values (?,?,?,?)
     """.trimIndent()
+
+    private fun createIncome() = """
+        insert into income(account, value, description, date) values (?,?,?,?) returning id
+    """.trimIndent()
+
+    private fun getIncomeValue() = """select value from income where id = ?"""
+
+    private fun updateIncomeValue() = """update income set value = ? where id = ?"""
+
+    private fun deleteIncome() = """delete from income where id = ?"""
 
     private fun getIncomeTypes(): String {
         return "select id, name from salary_type"

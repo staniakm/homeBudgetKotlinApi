@@ -1,16 +1,20 @@
 package com.example.demo.repository
 
 import com.example.demo.entity.Bond
+import com.example.demo.entity.BondMaturityRedemption
+import com.example.demo.entity.BondPayout
 import com.example.demo.entity.BondPeriod
 import com.example.demo.entity.BondType
 import com.example.demo.entity.ClosedBond
 import com.example.demo.entity.RedeemedUnits
+import com.example.demo.entity.bondMaturityRedemptionMapper
 import com.example.demo.entity.bondWithPeriodMapper
 import com.example.demo.entity.closedBondWithPeriodMapper
 import com.example.demo.entity.redeemedUnitsMapper
 import org.springframework.stereotype.Repository
 import java.math.BigDecimal
 import java.sql.Date
+import java.sql.Types
 import java.time.LocalDate
 
 @Repository
@@ -55,9 +59,16 @@ class BondRepository(private val helper: RepositoryHelper) {
 
     // The bond is read only after the lock is taken: a statement that waited for the lock
     // would not see redemptions saved by the transaction it waited for.
-    fun findActiveForUpdate(id: Long): Bond? =
-        helper.jdbcQueryGetFirst(SqlQueries.LOCK_ACTIVE_BOND, { setLong(1, id) }) { row, _ -> row.getLong("id") }
+    fun findForUpdate(id: Long): Bond? =
+        helper.jdbcQueryGetFirst(SqlQueries.LOCK_BOND, { setLong(1, id) }) { row, _ -> row.getLong("id") }
             ?.let { findById(it) }
+
+    /** Bonds which may have a payout not booked yet, also closed ones. */
+    fun findDueIds(today: LocalDate): List<Long> =
+        helper.jdbcQueryGetList(SqlQueries.GET_DUE_BOND_IDS, {
+            setDate(1, Date.valueOf(today))
+            setDate(2, Date.valueOf(today))
+        }) { row, _ -> row.getLong("id") }
 
     fun updateRate(bondId: Long, number: Int, annualRate: BigDecimal): Boolean =
         helper.updateJdbc(SqlQueries.UPDATE_BOND_RATE) {
@@ -66,11 +77,83 @@ class BondRepository(private val helper: RepositoryHelper) {
             setInt(3, number)
         } == 1
 
+    /** Early redemptions, without the one at maturity. */
     fun findRedemptions(bondId: Long): List<RedeemedUnits> =
         helper.jdbcQueryGetList(SqlQueries.GET_BOND_REDEMPTIONS, { setLong(1, bondId) }, redeemedUnitsMapper)
 
-    fun findSettledPeriodNumbers(bondId: Long): Set<Int> =
-        helper.jdbcQueryGetList(SqlQueries.GET_SETTLED_BOND_PERIODS, { setLong(1, bondId) }) { row, _ -> row.getInt("number") }.toSet()
+    /** Income entries of settled periods by period number; null when the net interest is 0. */
+    fun findPeriodIncomeIds(bondId: Long): Map<Int, Int?> =
+        helper.jdbcQueryGetList(SqlQueries.GET_BOND_PERIOD_INCOME_IDS, { setLong(1, bondId) }) { row, _ ->
+            row.getInt("number") to row.getInt("income_id").takeUnless { row.wasNull() }
+        }.toMap()
+
+    /** False when the period is already settled. */
+    fun settlePeriod(bondId: Long, number: Int, date: LocalDate, payout: BondPayout, incomeId: Int?): Boolean =
+        helper.updateJdbc(SqlQueries.SETTLE_BOND_PERIOD) {
+            setDate(1, Date.valueOf(date))
+            setBigDecimal(2, payout.grossInterest)
+            setBigDecimal(3, payout.tax)
+            setObject(4, incomeId, Types.INTEGER)
+            setLong(5, bondId)
+            setInt(6, number)
+        } == 1
+
+    fun updateSettlement(bondId: Long, number: Int, payout: BondPayout, incomeId: Int?) {
+        helper.updateJdbc(SqlQueries.UPDATE_BOND_SETTLEMENT) {
+            setBigDecimal(1, payout.grossInterest)
+            setBigDecimal(2, payout.tax)
+            setObject(3, incomeId, Types.INTEGER)
+            setLong(4, bondId)
+            setInt(5, number)
+        }
+    }
+
+    fun removeSettlement(bondId: Long, number: Int) {
+        helper.updateJdbc(SqlQueries.REMOVE_BOND_SETTLEMENT) {
+            setLong(1, bondId)
+            setInt(2, number)
+        }
+    }
+
+    /** Only the redemption booked automatically at maturity. */
+    fun findMaturityRedemption(bondId: Long): BondMaturityRedemption? =
+        helper.jdbcQueryGetList(
+            SqlQueries.GET_BOND_MATURITY_REDEMPTION, { setLong(1, bondId) }, bondMaturityRedemptionMapper
+        ).firstOrNull()
+
+    fun createMaturityRedemption(
+        bondId: Long,
+        date: LocalDate,
+        quantity: Int,
+        received: BigDecimal,
+        payout: BondPayout,
+        incomeId: Int?
+    ) {
+        helper.updateJdbc(SqlQueries.CREATE_BOND_MATURITY_REDEMPTION) {
+            setLong(1, bondId)
+            setDate(2, Date.valueOf(date))
+            setInt(3, quantity)
+            setBigDecimal(4, received)
+            setBigDecimal(5, payout.grossInterest)
+            setBigDecimal(6, payout.tax)
+            setObject(7, incomeId, Types.INTEGER)
+        }
+    }
+
+    fun updateMaturityRedemption(id: Long, quantity: Int, received: BigDecimal, payout: BondPayout, incomeId: Int?) {
+        helper.updateJdbc(SqlQueries.UPDATE_BOND_MATURITY_REDEMPTION) {
+            setInt(1, quantity)
+            setBigDecimal(2, received)
+            setBigDecimal(3, payout.grossInterest)
+            setBigDecimal(4, payout.tax)
+            setObject(5, incomeId, Types.INTEGER)
+            setLong(6, id)
+        }
+    }
+
+    fun removeMaturityRedemption(id: Long) {
+        helper.updateJdbc(SqlQueries.REMOVE_BOND_MATURITY_REDEMPTION) { setLong(1, id) }
+    }
 
     fun createRedemption(
         bondId: Long,
@@ -86,11 +169,10 @@ class BondRepository(private val helper: RepositoryHelper) {
         setBigDecimal(5, payout)
     }!!
 
-    fun close(bondId: Long, closedDate: LocalDate): Boolean =
-        helper.updateJdbc(SqlQueries.CLOSE_BOND) {
-            setDate(1, Date.valueOf(closedDate))
-            setLong(2, bondId)
-        } == 1
+    /** Sets the latest redemption date when no bonds are left, and clears it otherwise. */
+    fun refreshClosedDate(bondId: Long) {
+        helper.updateJdbc(SqlQueries.REFRESH_BOND_CLOSED_DATE) { setLong(1, bondId) }
+    }
 
     fun findClosed(): List<ClosedBond> =
         helper.jdbcQueryGetList(SqlQueries.GET_CLOSED_BONDS, {}, closedBondWithPeriodMapper).mergeClosedPeriods()

@@ -61,7 +61,6 @@ class BondRedemptionControllerTest : BondHttpTest() {
         storedBonds() shouldBe listOf("50 2026-12-26")
         storedRedemptions() shouldBe
             listOf("1 2026-12-26 20 110.81 2216.20 - -", "1 2026-12-26 30 110.90 3327.00 - -")
-        assertError(putRates(1, 3 to "4.90"), "Bond does not exist or is already redeemed")
     }
 
     @Test
@@ -92,8 +91,9 @@ class BondRedemptionControllerTest : BondHttpTest() {
         assertJson(
             redeemed, """{"redemptionDate":"$redemptionDate","quantity":40,"payout":3992.80,"netProfit":-7.20}"""
         )
-        balance() shouldBeEqualComparingTo BigDecimal("43992.80")
-        incomes().shouldBeEmpty()
+        // The loss is not an income. The only one is the interest of period 1, which was still to be booked.
+        balance() shouldBeEqualComparingTo BigDecimal("44019.53")
+        incomes() shouldBe listOf("2026-11-12 26.73 Odsetki: ROR1027")
         findBonds().single()["quantity"].asInt() shouldBe 60
         storedRedemptions() shouldBe listOf("1 $redemptionDate 40 99.82 3992.80 - -")
     }
@@ -320,6 +320,4 @@ class BondRedemptionControllerTest : BondHttpTest() {
     }
 
     private fun paymentDates(bond: JsonNode): List<String> = bond["periods"].map { it["paymentDate"].asText() }
-
-    private fun assertJson(actual: JsonNode, expected: String) = assertJson(actual, objectMapper.readTree(expected))
 }

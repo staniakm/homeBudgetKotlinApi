@@ -75,6 +75,49 @@ class BondConcurrencyTest : BondHttpTest() {
         storedBonds() shouldBe listOf("100 2026-12-26")
     }
 
+    @Test
+    fun `should book interest once when settlements are simultaneous`() {
+        buyMonthlyBondOnPurchaseDay()
+
+        runWhileBondIsLocked({ bondSettlementService.settleDue() }, { bondSettlementService.settleDue() })
+
+        incomes() shouldBe listOf("2026-11-12 26.73 Odsetki: ROR1027")
+        settledPeriods() shouldBe listOf("1 1 2026-11-12 33.00 6.27 26.73")
+        balance() shouldBeEqualComparingTo BigDecimal("40026.73")
+    }
+
+    // Both orders give the same result: a payment for 60 units, or for 100 units and then corrected.
+    @Test
+    fun `should book interest of remaining units when settlement and redemption are simultaneous`() {
+        prepareInterestDueInDecember()
+
+        runWhileBondIsLocked(
+            { bondSettlementService.settleDue() },
+            { bodyOf(redeem(1, redemptionJson("40", "99.70", "2026-12-10"))) }
+        )
+
+        incomes() shouldBe listOf("2026-12-15 16.03 Odsetki: ROR1027")
+        settledPeriods() shouldBe listOf("1 2 2026-12-15 19.80 3.77 16.03")
+        balance() shouldBeEqualComparingTo BigDecimal("44004.03")
+    }
+
+    @Test
+    fun `should book interest with new rate when settlement and change of rate are simultaneous`() {
+        prepareInterestDueInDecember()
+
+        runWhileBondIsLocked({ bondSettlementService.settleDue() }, { bodyOf(putRates(1, 2 to "4.20")) })
+
+        incomes() shouldBe listOf("2026-12-15 28.35 Odsetki: ROR1027")
+        settledPeriods() shouldBe listOf("1 2 2026-12-15 35.00 6.65 28.35")
+        balance() shouldBeEqualComparingTo BigDecimal("40028.35")
+    }
+
+    /** Interest of period 2 is due since 2026-12-15 and not booked yet. */
+    private fun prepareInterestDueInDecember() {
+        buyMonthlyBondRecordedInDecember(purchaseDate = "2026-10-15")
+        setRateInDatabase(1, 2, "4.00")
+    }
+
     private fun assertRejected(responses: List<HttpResponse<String>>, count: Int, message: String) {
         val rejected = responses.filter { it.statusCode() != 200 }
         rejected.map { it.statusCode() } shouldBe List(count) { 400 }
@@ -86,12 +129,33 @@ class BondConcurrencyTest : BondHttpTest() {
      * lock, so a number of remaining units read too early would be wrong.
      */
     private fun redeemWhileBondIsLocked(count: Int, quantity: Int): List<HttpResponse<String>> =
+        whileBondIsLocked { releaseWhenBlocked ->
+            sendAtOnce(count, "$BONDS_URL/1/redeem", redemptionJson(quantity.toString(), "105.00")) {
+                releaseWhenBlocked(count)
+            }
+        }
+
+    /** Runs the actions at once, in the same way as above. An error of any action fails the test. */
+    private fun runWhileBondIsLocked(vararg actions: () -> Unit) {
+        val executor = Executors.newFixedThreadPool(actions.size)
+        try {
+            whileBondIsLocked { releaseWhenBlocked ->
+                val futures = actions.map { action -> executor.submit(Callable { action() }) }
+                releaseWhenBlocked(actions.size)
+                futures.forEach { it.get(TIME_LIMIT.seconds, TimeUnit.SECONDS) }
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    private fun <T> whileBondIsLocked(block: (releaseWhenBlocked: (Int) -> Unit) -> T): T =
         DriverManager.getConnection(
             postgreSQLContainer.jdbcUrl, postgreSQLContainer.username, postgreSQLContainer.password
         ).use { connection ->
             connection.autoCommit = false
             connection.createStatement().use { it.execute("select id from bond where id = 1 for update") }
-            sendAtOnce(count, "$BONDS_URL/1/redeem", redemptionJson(quantity.toString(), "105.00")) {
+            block { count ->
                 waitUntilBlocked(count)
                 connection.commit()
             }

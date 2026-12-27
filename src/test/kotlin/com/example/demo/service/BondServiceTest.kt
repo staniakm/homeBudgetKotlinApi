@@ -7,9 +7,11 @@ import com.example.demo.entity.BondDetails
 import com.example.demo.entity.BondPeriod
 import com.example.demo.entity.BondRate
 import com.example.demo.entity.BondRedemption
+import com.example.demo.entity.BondSettlement
 import com.example.demo.entity.BondType
 import com.example.demo.entity.BondValuation
 import com.example.demo.entity.CreateBondRequest
+import com.example.demo.entity.RedeemedUnits
 import com.example.demo.entity.UpdateBondRatesRequest
 import com.example.demo.repository.AccountRepository
 import com.example.demo.repository.BondRepository
@@ -39,7 +41,6 @@ private const val PRICE_MESSAGE =
 private const val MATURED_MESSAGE = "Bond has already matured"
 private const val UPDATED_RATE_MESSAGE = "Annual rate must be between 0 and 100, with up to 4 decimal places"
 private const val DUPLICATE_MESSAGE = "Each period can be given only once"
-private const val NOT_ACTIVE_MESSAGE = "Bond does not exist or is already redeemed"
 private const val FUNDS_MESSAGE = "Account does not exist or has insufficient funds"
 
 @Tag("unit")
@@ -51,10 +52,11 @@ class BondServiceTest {
 
     private var balance = BigDecimal("1000.00")
     private var accountExists = true
-    private var redeemed = false
+    private var earlyRedemptions = emptyList<RedeemedUnits>()
+    private var correctionFailure: RuntimeException? = null
+    private val corrections = mutableListOf<Long>()
     private val savedBonds = mutableListOf<Bond>()
     private val savedDeductions = mutableListOf<Boolean>()
-    private val settledPeriods = mutableSetOf<Int>()
     private val clock = FakeClockProvider("2026-12-26T00:00:00Z")
 
     // Answers are used instead of any(), which returns null and breaks non-null Kotlin parameters.
@@ -65,7 +67,8 @@ class BondServiceTest {
                 savedDeductions += call.getArgument<Boolean>(10)
             }
             "findById" -> savedBonds.find { it.id == call.getArgument<Long>(0) }
-            "findActiveForUpdate" -> savedBonds.find { it.id == call.getArgument<Long>(0) && !redeemed }
+            "findForUpdate" -> savedBonds.find { it.id == call.getArgument<Long>(0) }
+            "findRedemptions" -> earlyRedemptions
             "updateRate" -> updateSavedRate(call.getArgument(0), call.getArgument(1), call.getArgument(2))
             else -> RETURNS_DEFAULTS.answer(call)
         }
@@ -80,7 +83,18 @@ class BondServiceTest {
         }
     })
 
-    private val service = BondService(bondRepository, accountRepository, clock)
+    private val bondPayoutService = mock(BondPayoutService::class.java, Answer<Any?> { call ->
+        if (call.method.name == "correct") {
+            corrections += call.getArgument<Long>(0)
+            // The rates are already saved, but the response has not been read yet.
+            mockingDetails(bondRepository).invocations.last { it.method.name in setOf("updateRate", "findById") }
+                .method.name shouldBe "updateRate"
+            correctionFailure?.let { throw it }
+        }
+        null
+    })
+
+    private val service = BondService(bondRepository, accountRepository, clock, bondPayoutService)
 
     @Test
     fun `should return bonds in repository order`() {
@@ -457,9 +471,11 @@ class BondServiceTest {
                     netProfit = BigDecimal("545.53"),
                     payout = BigDecimal("5540.53")
                 )
-            )
+            ),
+            missingRates = emptyList(),
+            maturityPaymentDate = LocalDate.of(2034, 8, 21) // the bond matures on Sunday
         )
-        mockingDetails(bondRepository).invocations.size shouldBe 0
+        mockingDetails(bondRepository).invocations.filterNot { it.method.name.startsWith("find") }.size shouldBe 0
     }
 
     // Example 1 of the step 3 contract: 50 bought, 20 of them redeemed.
@@ -530,6 +546,29 @@ class BondServiceTest {
         bond().periods.map { it.paymentDate } shouldBe List(3) { null }
     }
 
+    // Period 2 was paid on 2026-12-15, but its rate is missing.
+    @Test
+    fun `should report missing rates needed by bonds not redeemed before payment`() {
+        val ror = ror().copy(recordedDate = LocalDate.of(2026, 10, 15))
+        service.withValuation(ror).missingRates shouldBe listOf(2)
+        service.withValuation(ror).maturityPaymentDate shouldBe LocalDate.of(2027, 10, 15)
+
+        earlyRedemptions = listOf(RedeemedUnits(LocalDate.of(2026, 12, 15), 3))
+
+        service.withValuation(ror).missingRates shouldBe emptyList()
+    }
+
+    @Test
+    fun `should value closed bond at zero`() {
+        val closed = ror().copy(quantity = 0, nominalValue = BigDecimal("0.00"))
+
+        val valuation = service.withValuation(closed).valuation
+
+        valuation.accruedInterest shouldBe BigDecimal("0.00")
+        valuation.currentValue shouldBe BigDecimal("0.00")
+        valuation.ifRedeemedToday shouldBe null
+    }
+
     @Test
     fun `should recalculate valuation when the clock moves`() {
         // 3 x 100 at 4.40% bought on 2026-12-10: 16 days give 0.193 for one bond, a whole year 4.40
@@ -558,6 +597,7 @@ class BondServiceTest {
         result.normalized().periods.map { it.annualRate } shouldBe
             listOf("4", "4.1", "3.75", "3.5025").map { BigDecimal(it) } + List(8) { null }
         accountWrites() shouldBe emptyList()
+        corrections shouldBe listOf(bondId)
     }
 
     @Test
@@ -656,14 +696,16 @@ class BondServiceTest {
     }
 
     @Test
-    fun `should reject rates of unknown bond`() = shouldRejectRates(NOT_ACTIVE_MESSAGE, rates(2 to "4.10"))
+    fun `should reject rates of unknown bond`() = shouldRejectRates("Bond does not exist", rates(2 to "4.10"))
 
     @Test
-    fun `should reject rates of redeemed bond`() {
-        savedBonds += ror()
-        redeemed = true
+    fun `should accept rates of closed bond`() {
+        savedBonds += ror().copy(quantity = 0, nominalValue = BigDecimal("0.00"))
 
-        shouldRejectRates(NOT_ACTIVE_MESSAGE, rates(2 to "4.10"))
+        service.updateRates(bondId, rates(2 to "4.10"))
+
+        rateUpdates() shouldBe listOf(listOf(bondId, 2, BigDecimal("4.1")))
+        corrections shouldBe listOf(bondId)
     }
 
     @ParameterizedTest
@@ -684,25 +726,28 @@ class BondServiceTest {
         rateUpdates() shouldBe listOf(listOf(bondId, 1, BigDecimal("4.1")))
     }
 
-    @ParameterizedTest
-    @ValueSource(ints = [1, 2])
-    fun `should reject rate of settled period`(number: Int) {
-        savedBonds += ror()
-        settledPeriods += number
+    @Test
+    fun `should accept rate of settled period`() {
+        val settlement = BondSettlement(
+            LocalDate.of(2026, 11, 16), BigDecimal("0.99"), BigDecimal("0.19"), BigDecimal("0.80")
+        )
+        savedBonds += ror().let { ror ->
+            ror.copy(periods = ror.periods.map { if (it.number == 1) it.copy(settlement = settlement) else it })
+        }
 
-        shouldThrow<IllegalArgumentException> {
-            service.updateRates(bondId, rates(number to "4.10"))
-        }.message shouldBe "Period $number is already settled"
+        service.updateRates(bondId, rates(1 to "4.20"))
+
+        rateUpdates() shouldBe listOf(listOf(bondId, 1, BigDecimal("4.2")))
+        corrections shouldBe listOf(bondId)
     }
 
     @Test
-    fun `should reject whole request when one of its periods is settled`() {
+    fun `should fail when payouts cannot be corrected after rate change`() {
         savedBonds += ror()
-        settledPeriods += 2
+        correctionFailure = IllegalArgumentException("Account does not exist")
 
-        shouldThrow<IllegalArgumentException> {
-            service.updateRates(bondId, rates(3 to "3.75", 2 to "4.10", 4 to "3.50"))
-        }.message shouldBe "Period 2 is already settled"
+        shouldThrow<IllegalArgumentException> { service.updateRates(bondId, rates(2 to "4.10")) }.message shouldBe
+            "Account does not exist"
     }
 
     /** One invalid rate rejects the request also when a valid one stands before or after it. */
@@ -721,6 +766,7 @@ class BondServiceTest {
 
         rateUpdates() shouldBe emptyList()
         savedBonds shouldBe before
+        corrections shouldBe emptyList()
     }
 
     private fun rateUpdates(): List<List<Any?>> = mockingDetails(bondRepository).invocations
@@ -728,7 +774,6 @@ class BondServiceTest {
         .map { call -> call.arguments.map { if (it is BigDecimal) it.normalized() else it } }
 
     private fun updateSavedRate(id: Long, number: Int, rate: BigDecimal): Boolean {
-        if (number in settledPeriods) return false
         savedBonds.replaceAll { bond ->
             if (bond.id != id) bond
             else bond.copy(periods = bond.periods.map { if (it.number == number) it.copy(annualRate = rate) else it })

@@ -34,13 +34,35 @@ enum class BondType(
     }
 }
 
+/** Booked interest of one period. */
+data class BondSettlement(
+    val date: LocalDate,
+    val grossInterest: BigDecimal,
+    val tax: BigDecimal,
+    val netInterest: BigDecimal
+)
+
+data class BondPayout(val grossInterest: BigDecimal, val tax: BigDecimal, val netInterest: BigDecimal)
+
+/** Booked redemption at maturity; [payout] is the purchase cost and the net interest. */
+data class BondMaturityRedemption(
+    val id: Long,
+    val date: LocalDate,
+    val quantity: Int,
+    val payout: BigDecimal,
+    val grossInterest: BigDecimal,
+    val tax: BigDecimal,
+    val incomeId: Int?
+)
+
 data class BondPeriod(
     val number: Int,
     val startDate: LocalDate,
     val endDate: LocalDate,
     val annualRate: BigDecimal?,
     /** The day when interest of the period is paid; only for types which pay it out separately. */
-    val paymentDate: LocalDate? = null
+    val paymentDate: LocalDate? = null,
+    val settlement: BondSettlement? = null
 )
 
 /** [quantity] and [nominalValue] cover only the bonds not redeemed yet. */
@@ -106,7 +128,10 @@ data class BondDetails(
     val earlyRedemptionFee: BigDecimal?,
     val periods: List<BondPeriod>,
     val valuation: BondValuation,
-    val purchasedQuantity: Int = quantity
+    val purchasedQuantity: Int = quantity,
+    /** Numbers of periods whose missing rate holds back a payout that is already due. */
+    val missingRates: List<Int>,
+    val maturityPaymentDate: LocalDate
 )
 
 data class BondRate(val number: Int, val annualRate: BigDecimal)
@@ -147,7 +172,8 @@ data class ClosedBond(
     val payout: BigDecimal,
     val netProfit: BigDecimal,
     val grossInterest: BigDecimal?,
-    val tax: BigDecimal?
+    val tax: BigDecimal?,
+    val maturityPaymentDate: LocalDate? = null
 )
 
 /** Maps one row of a bond joined with its periods, so the bond holds only the period of that row. */
@@ -170,7 +196,12 @@ val bondWithPeriodMapper: (row: ResultSet, _: Any?) -> Bond = { row, _ ->
                 row.getInt("number"),
                 row.getDate("start_date").toLocalDate() as LocalDate,
                 row.getDate("end_date").toLocalDate() as LocalDate,
-                row.getBigDecimal("annual_rate")
+                row.getBigDecimal("annual_rate"),
+                settlement = row.getDate("settled_date")?.let {
+                    val gross = row.getBigDecimal("period_gross_interest")
+                    val tax = row.getBigDecimal("period_tax")
+                    BondSettlement(it.toLocalDate(), gross, tax, gross - tax)
+                }
             )
         ),
         row.getInt("purchased_quantity")
@@ -202,6 +233,18 @@ val closedBondWithPeriodMapper: (row: ResultSet, _: Any?) -> ClosedBond = { row,
         netProfit = row.getBigDecimal("net_profit") as BigDecimal,
         grossInterest = row.getBigDecimal("gross_interest"),
         tax = row.getBigDecimal("tax")
+    )
+}
+
+val bondMaturityRedemptionMapper: (row: ResultSet, _: Any?) -> BondMaturityRedemption = { row, _ ->
+    BondMaturityRedemption(
+        row.getLong("id"),
+        row.getDate("redemption_date").toLocalDate() as LocalDate,
+        row.getInt("quantity"),
+        row.getBigDecimal("payout") as BigDecimal,
+        row.getBigDecimal("gross_interest") as BigDecimal,
+        row.getBigDecimal("tax") as BigDecimal,
+        row.getInt("income_id").takeUnless { row.wasNull() }
     )
 }
 

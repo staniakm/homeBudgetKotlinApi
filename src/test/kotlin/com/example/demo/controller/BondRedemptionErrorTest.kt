@@ -111,19 +111,6 @@ class BondRedemptionErrorTest : BondHttpTest() {
     }
 
     @Test
-    fun `should reject redemption not later than payment of settled period`() {
-        buyMonthlyBondOnPurchaseDay()
-        jdbcTemplate.update(
-            """update bond_period set annual_rate = 4.00, settled_date = '2026-12-14', gross_interest = 33.00, tax = 6.27
-                where number = 2"""
-        ) shouldBe 1
-
-        assertRejected("Period 2 is already settled") { redeem("40", "99.82", "2026-12-14") }
-
-        bodyOf(redeem("40", "99.82", "2026-12-15"))
-    }
-
-    @Test
     fun `should reject closing of bond when rate of due period is missing`() {
         buyMonthlyBondOnPurchaseDay()
 

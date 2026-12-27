@@ -39,11 +39,14 @@ CREATE TABLE public.bond_period
     end_date       date           NOT NULL,
     -- Empty until the rate of the period is known.
     annual_rate    numeric(7, 4)  NULL CHECK (annual_rate BETWEEN 0 AND 100),
-    -- The columns below stay empty until the period is settled (step 4 of the specification).
+    -- The columns below stay empty until the interest of the period is booked.
     settled_date   date           NULL,
     gross_interest numeric(15, 2) NULL CHECK (gross_interest >= 0),
     tax            numeric(15, 2) NULL CHECK (tax >= 0),
+    -- The income entry with the net interest; empty when the net interest is 0.
+    income_id      integer        NULL REFERENCES public.income (id),
     UNIQUE (bond_id, number),
+    CHECK (income_id IS NULL OR settled_date IS NOT NULL),
     CHECK (end_date > start_date),
     CHECK (num_nonnulls(settled_date, gross_interest, tax) IN (0, 3)),
     CHECK (settled_date IS NULL OR annual_rate IS NOT NULL),
@@ -61,12 +64,19 @@ CREATE TABLE public.bond_redemption
     -- Received for a single bond when redeemed early; empty for a redemption at maturity.
     price           numeric(15, 2) NULL CHECK (price > 0),
     payout          numeric(15, 2) NOT NULL CHECK (payout >= 0),
-    -- Known only for a redemption at maturity. Tax may exceed interest, because it also covers the purchase discount.
+    -- Known only for a redemption at maturity. The interest includes the purchase discount, which is taxed as well.
     gross_interest  numeric(15, 2) NULL CHECK (gross_interest >= 0),
     tax             numeric(15, 2) NULL CHECK (tax >= 0),
+    -- The income entry with the net interest of a redemption at maturity; empty when the net interest is 0.
+    income_id       integer        NULL REFERENCES public.income (id),
     CHECK (num_nonnulls(gross_interest, tax) IN (0, 2)),
-    CHECK ((price IS NULL) = (gross_interest IS NOT NULL))
+    CHECK (tax <= gross_interest),
+    CHECK ((price IS NULL) = (gross_interest IS NOT NULL)),
+    CHECK (income_id IS NULL OR price IS NULL)
 );
+
+-- A bond can be redeemed at maturity only once.
+CREATE UNIQUE INDEX bond_redemption_maturity_key ON public.bond_redemption (bond_id) WHERE price IS NULL;
 
 -- Give access to every role that can already change accounts.
 -- The body is in single quotes because Testcontainers does not understand dollar quoting.

@@ -26,30 +26,36 @@ private val NOMINAL_PRICE = BigDecimal("100.00")
 class BondService(
     private val bondRepository: BondRepository,
     private val accountRepository: AccountRepository,
-    private val clock: ClockProviderInterface
+    private val clock: ClockProviderInterface,
+    private val bondPayoutService: BondPayoutService
 ) {
 
     fun findAll(): List<Bond> = bondRepository.findAll()
 
     fun findClosed(): List<ClosedBond> = bondRepository.findClosed().map { it.withPaymentDates() }
 
-    fun withValuation(bond: Bond): BondDetails = BondDetails(
-        id = bond.id,
-        accountId = bond.accountId,
-        type = bond.type,
-        series = bond.series,
-        quantity = bond.quantity,
-        purchasePrice = bond.purchasePrice,
-        nominalValue = bond.nominalValue,
-        purchaseDate = bond.purchaseDate,
-        maturityDate = bond.maturityDate,
-        recordedDate = bond.recordedDate,
-        margin = bond.margin,
-        earlyRedemptionFee = bond.earlyRedemptionFee,
-        periods = bond.periods.withPaymentDates(bond.type),
-        valuation = BondValuationCalculator.calculate(bond, clock.getDate()),
-        purchasedQuantity = bond.purchasedQuantity
-    )
+    fun withValuation(bond: Bond): BondDetails {
+        val today = clock.getDate()
+        return BondDetails(
+            id = bond.id,
+            accountId = bond.accountId,
+            type = bond.type,
+            series = bond.series,
+            quantity = bond.quantity,
+            purchasePrice = bond.purchasePrice,
+            nominalValue = bond.nominalValue,
+            purchaseDate = bond.purchaseDate,
+            maturityDate = bond.maturityDate,
+            recordedDate = bond.recordedDate,
+            margin = bond.margin,
+            earlyRedemptionFee = bond.earlyRedemptionFee,
+            periods = bond.periods.withPaymentDates(bond.type),
+            valuation = BondValuationCalculator.calculate(bond, today),
+            purchasedQuantity = bond.purchasedQuantity,
+            missingRates = BondSettlementRules.missingRates(bond, bondRepository.findRedemptions(bond.id), today),
+            maturityPaymentDate = BondTerm.maturityPaymentDate(bond.maturityDate)
+        )
+    }
 
     @Transactional(transactionManager = "transactionManager")
     fun create(request: CreateBondRequest): Bond {
@@ -110,13 +116,13 @@ class BondService(
             "Annual rate must be between 0 and 100, with up to 4 decimal places"
         }
 
-        val bond = requireNotNull(bondRepository.findActiveForUpdate(id)) { "Bond does not exist or is already redeemed" }
+        val bond = requireNotNull(bondRepository.findForUpdate(id)) { "Bond does not exist" }
         validateRates(bond, rates)
 
-        // A failed update throws and rolls back the rates saved before it.
         rates.forEach {
-            require(bondRepository.updateRate(id, it.number, it.annualRate)) { "Period ${it.number} is already settled" }
+            check(bondRepository.updateRate(id, it.number, it.annualRate)) { "Rate of period ${it.number} was not saved" }
         }
+        bondPayoutService.correct(id)
         return checkNotNull(bondRepository.findById(id)) { "Updated bond not found" }
     }
 
@@ -132,8 +138,12 @@ class BondService(
         }
         require(redemptionDate <= today) { "Redemption date cannot be in the future" }
 
-        val bond = requireNotNull(bondRepository.findActiveForUpdate(id)) { "Bond does not exist or is already redeemed" }
-        val remaining = bond.quantity.toBigDecimal()
+        val bond = requireNotNull(bondRepository.findForUpdate(id)) { "Bond does not exist or is already redeemed" }
+        // A redemption at maturity booked by the application does not count: it is corrected afterwards.
+        val earlier = bondRepository.findRedemptions(id)
+        val remainingQuantity = bond.purchasedQuantity - earlier.sumOf { it.quantity }
+        require(remainingQuantity > 0) { "Bond does not exist or is already redeemed" }
+        val remaining = remainingQuantity.toBigDecimal()
         require(requestedQuantity >= BigDecimal.ONE && requestedQuantity <= remaining && requestedQuantity.hasMaxDecimals(0)) {
             "Quantity must be a whole number between 1 and $remaining"
         }
@@ -148,28 +158,20 @@ class BondService(
         val quantity = requestedQuantity.toInt()
         val price = requestedPrice.setScale(2)
         val periods = bond.periods.withPaymentDates(bond.type)
-        val redemptions = bondRepository.findRedemptions(id) + RedeemedUnits(redemptionDate, quantity)
-        val closesBond = quantity == bond.quantity
-        requireNotSettled(id, periods, redemptionDate)
+        val redemptions = earlier + RedeemedUnits(redemptionDate, quantity)
+        val closesBond = quantity == remainingQuantity
         if (closesBond) requireRatesOfUnpaidInterest(bond, periods, redemptions)
 
         val payout = price * quantity.toBigDecimal()
         payOut(bond, payout, cost = bond.purchasePrice * quantity.toBigDecimal(), redemptionDate)
         val redemptionId = bondRepository.createRedemption(id, redemptionDate, quantity, price, payout)
-        if (closesBond) {
-            check(bondRepository.close(id, redemptions.maxOf { it.redemptionDate })) { "Bond could not be closed" }
-        }
+        // Also closes the bond when no units are left.
+        bondPayoutService.correct(id)
         return checkNotNull(bondRepository.findClosedByRedemptionId(redemptionId)) { "Created redemption not found" }
             .withPaymentDates()
     }
 
-    private fun requireNotSettled(bondId: Long, periods: List<BondPeriod>, redemptionDate: LocalDate) {
-        val settledNumbers = bondRepository.findSettledPeriodNumbers(bondId)
-        val settled = periods.find { it.number in settledNumbers && it.paymentDate != null && it.paymentDate >= redemptionDate }
-        require(settled == null) { "Period ${settled?.number} is already settled" }
-    }
-
-    // Rates of a closed bond cannot be entered any more, so all that are still needed must be known.
+    // A redemption which closes the bond requires the rates of all interest still to be paid.
     private fun requireRatesOfUnpaidInterest(bond: Bond, periods: List<BondPeriod>, redemptions: List<RedeemedUnits>) {
         val missing = periods.find {
             it.annualRate == null && it.paymentDate != null && it.paymentDate >= bond.recordedDate &&
@@ -197,7 +199,10 @@ class BondService(
     private fun List<BondPeriod>.withPaymentDates(type: BondType): List<BondPeriod> =
         map { it.copy(paymentDate = BondTerm.paymentDate(type, it.endDate)) }
 
-    private fun ClosedBond.withPaymentDates(): ClosedBond = copy(periods = periods.withPaymentDates(type))
+    private fun ClosedBond.withPaymentDates(): ClosedBond = copy(
+        periods = periods.withPaymentDates(type),
+        maturityPaymentDate = BondTerm.maturityPaymentDate(maturityDate)
+    )
 
     // Each rule is checked for all rates before the next one, so the first broken rule decides about the message.
     private fun validateRates(bond: Bond, rates: List<BondRate>) {
