@@ -28,6 +28,9 @@ class DepositService(
 
     fun findClosed(): List<ClosedDeposit> = depositRepository.findClosed()
 
+    /** Also a closed deposit. */
+    fun findById(id: Long): Deposit? = depositRepository.findById(id)
+
     fun withProfit(deposit: Deposit): DepositDetails = DepositProfitCalculator.calculate(deposit, clock.getDate())
 
     @Transactional(transactionManager = "transactionManager")

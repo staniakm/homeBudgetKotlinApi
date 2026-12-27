@@ -1,6 +1,6 @@
 # Specyfikacja: lokaty, obligacje, akcje, IKE/IKZE, cykliczne zakupy
 
-Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2026-12-26). Element 2 (obligacje) w toku: kroki 1-5 gotowe, następny krok 6. Odbiór po kroku 7.
+Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2026-12-26). Element 2 (obligacje) w toku: kroki 1-6 gotowe, następny krok 7. Odbiór po kroku 7.
 
 ## 1. Zasady pracy
 
@@ -168,12 +168,17 @@ Przykłady kroku 4 (brutto / podatek / netto lub kwota na konto):
 
 **Stopy okresów:** wpisuje się pełny procent roczny z marżą. Stopę można poprawić także po zaksięgowaniu odsetek i po zamknięciu obligacji, ale nie można jej usunąć. Decyzja użytkownika (2026-12-26): wypłata jest wtedy przeliczana, pierwotny wpis przychodu dostaje nową kwotę ze starą datą, a saldo może spaść poniżej zera. Okres musi zaczynać się najpóźniej w następnym miesiącu, a stopa od drugiego okresu nie może być niższa niż marża. Stóp OTS i TOS się nie zmienia.
 
-**Ochrona przed podwójnym zapisem (krok 6):** dotyczy `POST /api/deposits`, `POST /api/bonds` i `POST /api/bonds/{id}/redeem` (powtórzony wykup części sztuk mógłby zapisać się drugi raz).
-- Klient może wysłać opcjonalny klucz żądania, np. w nagłówku `Idempotency-Key`. Bez klucza wszystko działa jak dotąd.
-- Ten sam klucz i ta sama treść: jeden zapis i jedno pobranie z konta, a kolejna odpowiedź zwraca pierwotnie utworzony obiekt. Tak samo przy dwóch równoczesnych żądaniach.
-- Ten sam klucz i inna treść: odmowa. Nieudane żądanie nie zużywa klucza.
-- Klucz jest zapisywany w tej samej transakcji co zakup, w nowej tabeli z osobnego skryptu SQL. `deposits.sql` się nie zmienia, bo jest już na produkcji.
-- Do ustalenia w kontrakcie: jak długo przechowywać klucze oraz odpowiedź na powtórzone żądanie po usunięciu obligacji (nie może jej po cichu dopisać ponownie).
+**Ochrona przed podwójnym zapisem (krok 6):** dotyczy `POST /api/deposits`, `POST /api/bonds` i `POST /api/bonds/{id}/redeem` (powtórzony wykup części sztuk mógłby zapisać się drugi raz). Treść żądań i odpowiedzi się nie zmienia, a inne endpointy ignorują nagłówek.
+- Klient może wysłać opcjonalny nagłówek `Idempotency-Key`: 16-100 znaków `A-Z a-z 0-9 - _`, wielkość liter ma znaczenie, zalecany UUID. Zły format, także pusty nagłówek lub dwa nagłówki, to 400 („Idempotency-Key must have 16 to 100 letters, digits, hyphens or underscores”). Bez nagłówka wszystko działa jak dotąd.
+- Nowy klucz na każdą nową operację, ten sam przy ponawianiu aż do odpowiedzi 200. Dwa celowe, identyczne zakupy to dwa klucze. Po 409 klient odświeża listy i nie wysyła sam żądania z nowym kluczem.
+- Ten sam klucz i ta sama treść: jeden zapis i jedno pobranie z konta. Kolejna odpowiedź to 200 z tym samym obiektem w stanie bieżącym, z wyceną na dziś, a nie kopia pierwszej odpowiedzi: lokata także po zerwaniu lub przedłużeniu (pierwotna, nie następczyni), obligacja z liczbą pozostałych sztuk, także 0, wykup jako ten sam wpis. Tak samo przy dwóch równoczesnych żądaniach. Powtórka działa też po północy, po wykupie wszystkich sztuk, przy braku środków i po usunięciu konta.
+- Ta sama treść to te same pola po odczytaniu JSON: liczby według wartości (10 = 10.0), nazwa znak w znak, a pole pominięte różni się od podanego, także gdy podano wartość domyślną.
+- Klucz jest jeden na całe API. Ten sam klucz z inną treścią, w innym endpoincie lub dla innej obligacji: 409 („Idempotency-Key was already used for a different request”), bez zmian.
+- Powtórka po usunięciu obligacji: 409 („The item saved with this Idempotency-Key was deleted”), nic nie jest dopisywane (decyzja użytkownika D1a). Ponowne dopisanie wymaga nowego klucza.
+- Nieudane żądanie (400 lub 500) nie zużywa klucza.
+- Klucze są przechowywane bezterminowo, bez czyszczenia (decyzja użytkownika D2a).
+- Klucz jest zapisywany w tej samej transakcji co zakup lub wykup, w tabeli `request_key` z osobnego skryptu `db/request-keys.sql` (ze skrótem treści, bez kwot i nazw). Skrypt uruchamiasz ręcznie przed wdrożeniem; bez niego żądania z kluczem kończą się błędem 500 i niczego nie zapisują. `deposits.sql` i `bonds.sql` się nie zmieniają.
+- Ograniczenie: ochrona działa tylko, gdy klient wysyła klucz. Ta sama operacja wpisana na dwóch urządzeniach to dwa zapisy.
 
 **Automatyczne pobieranie oprocentowania (krok 7):** dotyczy wszystkich typów zmiennych: ROR i DOR (stopa referencyjna NBP + marża) oraz COI, EDO, ROS i ROD (inflacja + marża).
 - Aplikacja sama uzupełnia brakujące stopy okresów, gdy wartość zostanie ogłoszona. Nie nadpisuje wpisu ręcznego i nie zmienia okresu rozliczonego.

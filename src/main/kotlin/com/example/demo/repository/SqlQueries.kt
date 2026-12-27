@@ -92,6 +92,18 @@ object SqlQueries {
     val UPDATE_INCOME_VALUE: () -> String = { updateIncomeValue() }
     val DELETE_INCOME: () -> String = { deleteIncome() }
     val UPDATE_BOND_RATE: () -> String = { updateBondRate() }
+    val RESERVE_REQUEST_KEY: () -> String = { reserveRequestKey() }
+    val GET_REQUEST_KEY: () -> String = { getRequestKey() }
+    val COMPLETE_REQUEST_KEY: () -> String = { completeRequestKey() }
+
+    // Waits for a transaction which has inserted the same key and not finished yet.
+    private fun reserveRequestKey() = """
+        insert into request_key (key, operation, content_hash) values (?,?,?) on conflict (key) do nothing
+    """
+
+    private fun getRequestKey() = """select operation, content_hash, object_id from request_key where key = ?"""
+
+    private fun completeRequestKey() = """update request_key set object_id = ? where key = ?"""
 
     private fun getSingleAssortmentById() = """select id, name, category from assortment where id = ?"""
     private fun updateAssortmentCategory() = """update assortment set category = ? where id = ?"""

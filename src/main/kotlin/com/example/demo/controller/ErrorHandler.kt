@@ -1,5 +1,6 @@
 package com.example.demo.controller
 
+import com.example.demo.service.RequestKeyConflictException
 import jakarta.servlet.http.HttpServletRequest
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
@@ -17,6 +18,11 @@ class ErrorHandler {
     @ExceptionHandler(IllegalArgumentException::class)
     fun handleIllegalArgument(ex: IllegalArgumentException, request: HttpServletRequest): ResponseEntity<ApiErrorResponse> {
         return errorResponse(HttpStatus.BAD_REQUEST, ex.message ?: "Invalid request", request.requestURI)
+    }
+
+    @ExceptionHandler(RequestKeyConflictException::class)
+    fun handleRequestKeyConflict(ex: RequestKeyConflictException, request: HttpServletRequest): ResponseEntity<ApiErrorResponse> {
+        return errorResponse(HttpStatus.CONFLICT, ex.message ?: "Request conflict", request.requestURI)
     }
 
     @ExceptionHandler(MethodArgumentNotValidException::class)

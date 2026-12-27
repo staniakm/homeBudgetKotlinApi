@@ -34,6 +34,12 @@ class BondService(
 
     fun findClosed(): List<ClosedBond> = bondRepository.findClosed().map { it.withPaymentDates() }
 
+    /** Also a bond with no units left. */
+    fun findById(id: Long): Bond? = bondRepository.findById(id)
+
+    fun findRedemption(redemptionId: Long): ClosedBond? =
+        bondRepository.findClosedByRedemptionId(redemptionId)?.withPaymentDates()
+
     fun withValuation(bond: Bond): BondDetails {
         val today = clock.getDate()
         return BondDetails(
@@ -168,8 +174,7 @@ class BondService(
         val redemptionId = bondRepository.createRedemption(id, redemptionDate, quantity, price, payout)
         // Also closes the bond when no units are left.
         bondPayoutService.correct(id)
-        return checkNotNull(bondRepository.findClosedByRedemptionId(redemptionId)) { "Created redemption not found" }
-            .withPaymentDates()
+        return checkNotNull(findRedemption(redemptionId)) { "Created redemption not found" }
     }
 
     @Transactional(transactionManager = "transactionManager")
