@@ -34,6 +34,9 @@ enum class BondType(
     }
 }
 
+/** Where the rate of a period comes from. */
+enum class BondRateSource { MANUAL, NBP, GUS }
+
 /** Booked interest of one period. */
 data class BondSettlement(
     val date: LocalDate,
@@ -62,7 +65,9 @@ data class BondPeriod(
     val annualRate: BigDecimal?,
     /** The day when interest of the period is paid; only for types which pay it out separately. */
     val paymentDate: LocalDate? = null,
-    val settlement: BondSettlement? = null
+    val settlement: BondSettlement? = null,
+    /** Empty when the rate is not known. */
+    val rateSource: BondRateSource? = null
 )
 
 /** [quantity] and [nominalValue] cover only the bonds not redeemed yet. */
@@ -200,6 +205,9 @@ val bondWithPeriodMapper: (row: ResultSet, _: Any?) -> Bond = { row, _ ->
                 row.getDate("start_date").toLocalDate() as LocalDate,
                 row.getDate("end_date").toLocalDate() as LocalDate,
                 row.getBigDecimal("annual_rate"),
+                rateSource = row.getBigDecimal("annual_rate")?.let {
+                    row.getString("rate_source")?.let(BondRateSource::valueOf) ?: BondRateSource.MANUAL
+                },
                 settlement = row.getDate("settled_date")?.let {
                     val gross = row.getBigDecimal("period_gross_interest")
                     val tax = row.getBigDecimal("period_tax")

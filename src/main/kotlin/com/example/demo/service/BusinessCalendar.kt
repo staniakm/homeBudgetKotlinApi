@@ -29,6 +29,15 @@ object BusinessCalendar {
 
     fun nextOrSame(date: LocalDate): LocalDate = generateSequence(date) { it.plusDays(1) }.first(::isBusinessDay)
 
+    /** The [days]th business day before [date], which itself is not counted. */
+    fun minusBusinessDays(date: LocalDate, days: Int): LocalDate = businessDays(date, days, step = -1)
+
+    /** The [days]th business day after [date], which itself is not counted. */
+    fun plusBusinessDays(date: LocalDate, days: Int): LocalDate = businessDays(date, days, step = 1)
+
+    private fun businessDays(date: LocalDate, days: Int, step: Long): LocalDate =
+        generateSequence(date.plusDays(step)) { it.plusDays(step) }.filter(::isBusinessDay).elementAt(days - 1)
+
     // Easter Sunday and Pentecost are always Sundays, so they need no check here.
     private fun isHoliday(date: LocalDate): Boolean {
         val day = MonthDay.from(date)

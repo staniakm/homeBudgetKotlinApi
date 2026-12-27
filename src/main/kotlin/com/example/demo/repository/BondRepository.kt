@@ -4,6 +4,7 @@ import com.example.demo.entity.Bond
 import com.example.demo.entity.BondMaturityRedemption
 import com.example.demo.entity.BondPayout
 import com.example.demo.entity.BondPeriod
+import com.example.demo.entity.BondRateSource
 import com.example.demo.entity.BondType
 import com.example.demo.entity.ClosedBond
 import com.example.demo.entity.RedeemedUnits
@@ -75,6 +76,21 @@ class BondRepository(private val helper: RepositoryHelper) {
             setBigDecimal(1, annualRate)
             setLong(2, bondId)
             setInt(3, number)
+        } == 1
+
+    /** Open bonds with a variable rate which may be fetched for a period starting before [startBefore]. */
+    fun findIdsWithMissingRates(startBefore: LocalDate): List<Long> =
+        helper.jdbcQueryGetList(SqlQueries.GET_BOND_IDS_WITH_MISSING_RATES, {
+            setDate(1, Date.valueOf(startBefore))
+        }) { row, _ -> row.getLong("id") }
+
+    /** False when the period already has a rate or is settled. */
+    fun fillRate(bondId: Long, number: Int, annualRate: BigDecimal, source: BondRateSource): Boolean =
+        helper.updateJdbc(SqlQueries.FILL_BOND_RATE) {
+            setBigDecimal(1, annualRate)
+            setString(2, source.name)
+            setLong(3, bondId)
+            setInt(4, number)
         } == 1
 
     /** Early redemptions, without the one at maturity. */

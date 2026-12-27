@@ -1,5 +1,6 @@
 package com.example.demo
 
+import com.example.demo.config.FakePublicDataClient
 import com.example.demo.config.TestConfig
 import com.example.demo.fixtures.TestDataBuilder
 import com.example.demo.fixtures.TestDataFixtures
@@ -39,6 +40,9 @@ abstract class IntegrationTest : TestDataFixtures() {
 
     @Autowired
     lateinit var clockProvider: FakeClockProvider
+
+    @Autowired
+    lateinit var publicData: FakePublicDataClient
 
     protected fun <T : Any> RestTestClient.getForEntity(url: String, responseType: Class<T>): TestHttpResponse<T> =
         executeRequest(url, HttpMethod.GET, null, responseType)
@@ -83,6 +87,7 @@ abstract class IntegrationTest : TestDataFixtures() {
             client.update("truncate $tableName CASCADE; alter sequence ${tableName}_id_seq restart with 1;")
         }
         clockProvider.resetTime()
+        publicData.reset()
     }
 
 

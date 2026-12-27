@@ -39,6 +39,8 @@ CREATE TABLE public.bond_period
     end_date       date           NOT NULL,
     -- Empty until the rate of the period is known.
     annual_rate    numeric(7, 4)  NULL CHECK (annual_rate BETWEEN 0 AND 100),
+    -- Where a rate fetched automatically comes from; empty for a rate entered by hand.
+    rate_source    varchar(3)     NULL CHECK (rate_source IN ('NBP', 'GUS')),
     -- The columns below stay empty until the interest of the period is booked.
     settled_date   date           NULL,
     gross_interest numeric(15, 2) NULL CHECK (gross_interest >= 0),
@@ -50,6 +52,7 @@ CREATE TABLE public.bond_period
     CHECK (end_date > start_date),
     CHECK (num_nonnulls(settled_date, gross_interest, tax) IN (0, 3)),
     CHECK (settled_date IS NULL OR annual_rate IS NOT NULL),
+    CHECK (rate_source IS NULL OR annual_rate IS NOT NULL),
     CHECK (tax <= gross_interest)
 );
 

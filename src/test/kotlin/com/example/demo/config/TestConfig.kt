@@ -14,4 +14,8 @@ class TestConfig {
     fun fakeClockProvider(): ClockProviderInterface {
         return FakeClockProvider()
     }
+
+    /** The real client is not created with the test profile. */
+    @Bean
+    fun fakePublicDataClient(): FakePublicDataClient = FakePublicDataClient()
 }

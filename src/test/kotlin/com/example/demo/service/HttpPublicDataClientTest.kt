@@ -1,0 +1,103 @@
+package com.example.demo.service
+
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.URI
+
+/** Only a server on localhost is called. */
+@Tag("unit")
+class HttpPublicDataClientTest {
+
+    private val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    private val client = HttpPublicDataClient()
+
+    @BeforeEach
+    fun start() {
+        server.start()
+    }
+
+    @AfterEach
+    fun stop() {
+        server.stop(0)
+    }
+
+    private fun uri(path: String) = URI("http", null, server.address.hostString, server.address.port, path, null, null)
+
+    private fun serve(path: String, status: Int, body: ByteArray, headers: (HttpExchange) -> Unit = {}) {
+        server.createContext(path) { exchange ->
+            headers(exchange)
+            exchange.sendResponseHeaders(status, if (body.isEmpty()) -1 else body.size.toLong())
+            // The client may close the connection before reading a body which is too large.
+            runCatching { exchange.responseBody.use { it.write(body) } }
+            exchange.close()
+        }
+    }
+
+    @Test
+    fun `should return the body unchanged`() {
+        val body = xmlBytes("<a>ą</a>")
+        serve("/file", 200, body)
+
+        client.get(uri("/file")).toList() shouldBe body.toList()
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [201, 204, 404, 429, 500])
+    fun `should fail for a status other than 200`(status: Int) {
+        serve("/file", status, if (status == 204) ByteArray(0) else "[]".toByteArray())
+
+        shouldThrow<PublicDataException> { client.get(uri("/file")) }
+    }
+
+    @Test
+    fun `should not follow a redirect`() {
+        var followed = false
+        serve("/target", 200, "data".toByteArray()) { followed = true }
+        serve("/file", 302, ByteArray(0)) { it.responseHeaders.add("Location", uri("/target").toString()) }
+
+        shouldThrow<PublicDataException> { client.get(uri("/file")) }
+
+        followed shouldBe false
+    }
+
+    @Test
+    fun `should accept a body below 1 MB and reject a larger one`() {
+        serve("/small", 200, ByteArray(900_000))
+        serve("/large", 200, ByteArray(1_100_000))
+
+        client.get(uri("/small")).size shouldBe 900_000
+        shouldThrow<PublicDataException> { client.get(uri("/large")) }
+    }
+
+    @Test
+    fun `should not send cookies back`() {
+        val cookies = mutableListOf<String?>()
+        serve("/file", 200, "data".toByteArray()) {
+            cookies.add(it.requestHeaders.getFirst("Cookie"))
+            it.responseHeaders.add("Set-Cookie", "session=1")
+        }
+
+        client.get(uri("/file"))
+        client.get(uri("/file"))
+
+        cookies shouldBe listOf(null, null)
+    }
+
+    @Test
+    fun `should fail when the server cannot be reached`() {
+        val address = uri("/file")
+        server.stop(0)
+
+        shouldThrow<PublicDataException> { client.get(address) }
+    }
+}

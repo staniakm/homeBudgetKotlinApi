@@ -1,6 +1,6 @@
 # Specyfikacja: lokaty, obligacje, akcje, IKE/IKZE, cykliczne zakupy
 
-Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2026-12-26). Element 2 (obligacje) w toku: kroki 1-6 gotowe, następny krok 7. Odbiór po kroku 7.
+Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2026-12-26). Element 2 (obligacje): kroki 1-7 gotowe, odbiór użytkownika przed wdrożeniem.
 
 ## 1. Zasady pracy
 
@@ -189,7 +189,21 @@ Przykłady kroku 4 (brutto / podatek / netto lub kwota na konto):
 - ROR i DOR (listy emisyjne): stopa referencyjna NBP obowiązująca w 10. dniu roboczym przed 1. dniem miesiąca, w którym zaczyna się okres, plus marża. Stopa poniżej 0 liczy się jako 0.
 - COI, EDO, ROS i ROD: wskaźnik cen dla 12 miesięcy ogłoszony przez GUS w miesiącu poprzedzającym pierwszy miesiąc okresu, plus marża. Wskaźnik poniżej 0 liczy się jako 0.
 - Stopa okresu n jest wspólna dla całej serii.
-- Źródła danych i zasady ich użycia ustalimy w kontrakcie tego kroku. Stopy ogłasza też emitent (gov.pl/finanse/dlug-publiczny, obligacjeskarbowe.pl).
+- Źródła (publiczne, bez klucza i logowania): stopa referencyjna z plików `stopy_procentowe_archiwum.xml` i `stopy_procentowe.xml` z static.nbp.pl (bieżący służy tylko do kontroli archiwum), inflacja r/r z API api-sdp.stat.gov.pl (wskaźnik 1832 dla lat 2010-2025, 2728 od 2026). Stopy ogłasza też emitent (gov.pl/finanse/dlug-publiczny, obligacjeskarbowe.pl).
+- ROR i DOR: stopa jest zapisywana najwcześniej 3 dni robocze po dniu ustalenia, żeby nie odczytać pliku sprzed aktualizacji NBP.
+- COI, EDO, ROS i ROD: stopa jest zapisywana najwcześniej 16. dnia miesiąca poprzedzającego okres.
+- Okres zaczynający się w marcu (COI, EDO, ROS, ROD): wskaźnik za styczeń jest w marcu poprawiany, a emitent zostaje przy wartości z lutego, więc aplikacja używa go tylko od 16. do ostatniego dnia lutego. Później okres zostaje pusty, do wpisania ręcznie z tabeli emitenta (decyzja użytkownika D1a).
+- Uzupełniane są także okresy minione (decyzja użytkownika D2a). Warunki: typ zmienny, okres od drugiego, brak stopy, obligacja niezamknięta, początek okresu najpóźniej w następnym miesiącu.
+- Po zapisaniu stóp aplikacja od razu dopisuje należne wypłaty; zaksięgowanych kwot nie zmienia.
+- Zadanie działa 60 sekund po starcie i co 6 godzin. Gdy nie ma czego uzupełnić, nie ma żadnego zapytania do sieci; każdy plik i rok jest pobierany najwyżej raz na przebieg.
+- Odrzucone (nic nie jest zapisywane, ostrzeżenie w logu, ponowna próba w następnym przebiegu):
+  - NBP, całe źródło: błędny XML lub DOCTYPE, brak stopy referencyjnej, nieczytelna data lub liczba, daty nierosnące, koniec archiwum inny niż plik bieżący, stopa poza -2..25%, więcej niż 2 miejsca po przecinku, zmiana ponad 2 p.p. (brane są wpisy od 2020 r.),
+  - GUS, cały rok: błędny JSON, inny wskaźnik, rok lub sposób prezentacji, powtórzony miesiąc,
+  - GUS, pojedyncza wartość: poza 90-130, więcej niż 1 miejsce po przecinku, szacunek lub prognoza, brak poprzedniego miesiąca lub zmiana względem niego ponad 4 p.p.,
+  - stopa z marżą ponad 100% lub z więcej niż 4 miejscami po przecinku.
+- Połączenie do 5 s, odpowiedź do 10 s, tylko status 200, bez przekierowań, najwyżej 1 MB. Błąd zapytania kończy pytanie tego źródła w przebiegu, drugie działa dalej. Między zapytaniami do GUS jest co najmniej 250 ms.
+- `periods[].rateSource` w odpowiedziach obligacji: null (brak stopy), `MANUAL`, `NBP` lub `GUS`. Stopa zmieniona przez `PUT /rates`, także na tę samą wartość, staje się ręczna.
+- Baza: kolumna `bond_period.rate_source` w `db/bonds.sql`. Istniejące bazy lokalne wymagają dodania kolumny lub odtworzenia tabel.
 - Gdy stopa pojawi się po dacie wypłaty, zaległa wypłata jest księgowana raz, z właściwą datą (krok 4).
 
 **API:** `GET /api/bonds`, `POST /api/bonds`, `PUT /api/bonds/{id}/rates`, `POST /api/bonds/{id}/redeem`, `GET /api/bonds/closed`, `DELETE /api/bonds/{id}`
@@ -202,6 +216,15 @@ Przykłady kroku 4 (brutto / podatek / netto lub kwota na konto):
 5. Usuwanie błędnie dopisanej obligacji.
 6. Ochrona przed podwójnym zapisem lokat i obligacji.
 7. Automatyczne pobieranie oprocentowania okresów.
+
+### Przed wdrożeniem
+
+1. Kopia bazy.
+2. Uruchomić `db/bonds.sql`.
+3. Uruchomić `db/request-keys.sql`.
+4. Sprawdzić prawa UPDATE i DELETE na `public.income` dla `apiUser` (`has_table_privilege`); nadać je tylko po decyzji użytkownika.
+5. Sprawdzić, czy kontener ma dostęp do static.nbp.pl i api-sdp.stat.gov.pl.
+6. W drugiej połowie lutego 2027 sprawdzić, czy GUS pokazuje wstępny wskaźnik za styczeń.
 
 ## 6. Element 3: akcje
 

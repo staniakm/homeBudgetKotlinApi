@@ -434,7 +434,9 @@ class BondScriptTest : IntegrationTest() {
             case("settled", *settled(10, BigDecimal("1.90"))),
             case("settled with interest 0 and tax 0", *settled(0, 0)),
             case("settled with tax equal to interest", *settled(1, 1)),
-            case("settled, with income", *settled(10, BigDecimal("1.90")), "income_id" to 1)
+            case("settled, with income", *settled(10, BigDecimal("1.90")), "income_id" to 1),
+            case("rate from NBP", "rate_source" to "NBP"),
+            case("rate from GUS", "rate_source" to "GUS")
         )
 
         @JvmStatic
@@ -455,7 +457,11 @@ class BondScriptTest : IntegrationTest() {
             case("negative tax", *settled(10, BigDecimal("-0.01"))),
             case("negative interest and tax", *settled(-1, -1)),
             case("tax above interest", *settled(1, BigDecimal("1.01"))),
-            case("not settled, with income", "income_id" to 1)
+            case("not settled, with income", "income_id" to 1),
+            case("unknown source of rate", "rate_source" to "XYZ"),
+            case("source of rate in lower case", "rate_source" to "nbp"),
+            case("manual rate stored as a source", "rate_source" to "MAN"),
+            case("source without rate", "annual_rate" to null, "rate_source" to "GUS")
         )
     }
 }

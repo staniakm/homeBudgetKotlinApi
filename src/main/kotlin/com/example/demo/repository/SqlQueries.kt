@@ -92,6 +92,8 @@ object SqlQueries {
     val UPDATE_INCOME_VALUE: () -> String = { updateIncomeValue() }
     val DELETE_INCOME: () -> String = { deleteIncome() }
     val UPDATE_BOND_RATE: () -> String = { updateBondRate() }
+    val GET_BOND_IDS_WITH_MISSING_RATES: () -> String = { getBondIdsWithMissingRates() }
+    val FILL_BOND_RATE: () -> String = { fillBondRate() }
     val RESERVE_REQUEST_KEY: () -> String = { reserveRequestKey() }
     val GET_REQUEST_KEY: () -> String = { getRequestKey() }
     val COMPLETE_REQUEST_KEY: () -> String = { completeRequestKey() }
@@ -184,7 +186,7 @@ object SqlQueries {
     private fun selectBondsWithPeriods() = """
         select b.id, b.account_id, b.type, b.series, remaining.quantity, remaining.quantity * 100.00 as nominal_value, b.quantity as purchased_quantity,
             b.purchase_price, b.purchase_date, b.maturity_date, b.recorded_date, b.margin, b.early_redemption_fee, b.deducted_from_account,
-            p.number, p.start_date, p.end_date, p.annual_rate,
+            p.number, p.start_date, p.end_date, p.annual_rate, p.rate_source,
             p.settled_date, p.gross_interest as period_gross_interest, p.tax as period_tax
         from bond b join bond_period p on p.bond_id = b.id
             cross join lateral (select b.quantity - coalesce(sum(r.quantity), 0) as quantity from bond_redemption r where r.bond_id = b.id) remaining
@@ -216,7 +218,7 @@ object SqlQueries {
         select r.id as redemption_id, r.redemption_date, r.price, r.payout, r.gross_interest, r.tax, r.payout - b.purchase_price * r.quantity as net_profit,
             b.id, b.account_id, b.type, b.series, r.quantity, r.quantity * 100.00 as nominal_value, b.quantity as purchased_quantity,
             b.purchase_price, b.purchase_date, b.maturity_date, b.recorded_date, b.margin, b.early_redemption_fee, b.deducted_from_account,
-            p.number, p.start_date, p.end_date, p.annual_rate,
+            p.number, p.start_date, p.end_date, p.annual_rate, p.rate_source,
             p.settled_date, p.gross_interest as period_gross_interest, p.tax as period_tax
         from bond_redemption r join bond b on b.id = r.bond_id join bond_period p on p.bond_id = b.id
     """.trimIndent()
@@ -275,7 +277,22 @@ object SqlQueries {
     """.trimIndent()
 
     private fun updateBondRate() = """
-        update bond_period set annual_rate = ? where bond_id = ? and number = ?
+        update bond_period set annual_rate = ?, rate_source = null where bond_id = ? and number = ?
+    """.trimIndent()
+
+    private fun getBondIdsWithMissingRates() = """
+        select b.id from bond b
+        where b.closed_date is null and b.type in ('ROR', 'DOR', 'COI', 'EDO', 'ROS', 'ROD') and exists (
+            select 1 from bond_period p
+            where p.bond_id = b.id and p.number > 1 and p.annual_rate is null and p.settled_date is null and p.start_date < ?)
+        order by b.id
+    """.trimIndent()
+
+    // Never replaces a rate: one entered by hand while the source was being read stays.
+    private fun fillBondRate() = """
+        update bond_period p set annual_rate = ?, rate_source = ?
+        where p.bond_id = ? and p.number = ? and p.annual_rate is null and p.settled_date is null
+            and exists (select 1 from bond b where b.id = p.bond_id and b.closed_date is null)
     """.trimIndent()
 
     private fun createNewMediaType() = """insert into media_type(name) values (?)""".trimIndent()
