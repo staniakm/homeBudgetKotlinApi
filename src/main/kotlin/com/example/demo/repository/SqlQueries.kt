@@ -85,6 +85,8 @@ object SqlQueries {
     val REMOVE_BOND_MATURITY_REDEMPTION: () -> String = { removeBondMaturityRedemption() }
     val CREATE_BOND_REDEMPTION: () -> String = { createBondRedemption() }
     val REFRESH_BOND_CLOSED_DATE: () -> String = { refreshBondClosedDate() }
+    val DELETE_BOND_PERIODS: () -> String = { deleteBondPeriods() }
+    val DELETE_BOND: () -> String = { deleteBond() }
     val CREATE_INCOME: () -> String = { createIncome() }
     val GET_INCOME_VALUE: () -> String = { getIncomeValue() }
     val UPDATE_INCOME_VALUE: () -> String = { updateIncomeValue() }
@@ -169,7 +171,7 @@ object SqlQueries {
     // The quantity is what remains after the redemptions.
     private fun selectBondsWithPeriods() = """
         select b.id, b.account_id, b.type, b.series, remaining.quantity, remaining.quantity * 100.00 as nominal_value, b.quantity as purchased_quantity,
-            b.purchase_price, b.purchase_date, b.maturity_date, b.recorded_date, b.margin, b.early_redemption_fee,
+            b.purchase_price, b.purchase_date, b.maturity_date, b.recorded_date, b.margin, b.early_redemption_fee, b.deducted_from_account,
             p.number, p.start_date, p.end_date, p.annual_rate,
             p.settled_date, p.gross_interest as period_gross_interest, p.tax as period_tax
         from bond b join bond_period p on p.bond_id = b.id
@@ -182,6 +184,10 @@ object SqlQueries {
     private fun getBondById() = "${selectBondsWithPeriods()} where b.id = ? order by p.number"
 
     private fun lockBond() = """select id from bond where id = ? for update"""
+
+    private fun deleteBondPeriods() = """delete from bond_period where bond_id = ?"""
+
+    private fun deleteBond() = """delete from bond where id = ?"""
 
     // Interest of a closed bond may still be due, when it was redeemed after the payment day.
     private fun getDueBondIds() = """
@@ -197,7 +203,7 @@ object SqlQueries {
     private fun selectRedemptionsWithPeriods() = """
         select r.id as redemption_id, r.redemption_date, r.price, r.payout, r.gross_interest, r.tax, r.payout - b.purchase_price * r.quantity as net_profit,
             b.id, b.account_id, b.type, b.series, r.quantity, r.quantity * 100.00 as nominal_value, b.quantity as purchased_quantity,
-            b.purchase_price, b.purchase_date, b.maturity_date, b.recorded_date, b.margin, b.early_redemption_fee,
+            b.purchase_price, b.purchase_date, b.maturity_date, b.recorded_date, b.margin, b.early_redemption_fee, b.deducted_from_account,
             p.number, p.start_date, p.end_date, p.annual_rate,
             p.settled_date, p.gross_interest as period_gross_interest, p.tax as period_tax
         from bond_redemption r join bond b on b.id = r.bond_id join bond_period p on p.bond_id = b.id

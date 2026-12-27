@@ -1,6 +1,6 @@
 # Specyfikacja: lokaty, obligacje, akcje, IKE/IKZE, cykliczne zakupy
 
-Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2026-12-26). Element 2 (obligacje) w toku: kroki 1-4 gotowe, następny krok 5. Odbiór po kroku 7.
+Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2026-12-26). Element 2 (obligacje) w toku: kroki 1-5 gotowe, następny krok 6. Odbiór po kroku 7.
 
 ## 1. Zasady pracy
 
@@ -157,6 +157,14 @@ Przykłady kroku 4 (brutto / podatek / netto lub kwota na konto):
 - Wcześniejszy wykup jest możliwy po upływie 7 dni od zakupu i najpóźniej 20 dni przed terminem.
 - Podgląd wykupu liczy odsetki do dziś; bank nalicza je jeszcze przez 5 dni roboczych od dyspozycji.
 - Podatek w podglądzie to 19% od zysku po opłacie, razem z dyskontem (100 zł minus cena zakupu), zaokrąglony w górę do grosza od całości. Decyzja użytkownika (2026-12-26): podatek liczy się od całej wypłacanej kwoty, a nie od sztuki; dotyczy to też księgowania w kroku 4.
+
+**Usuwanie błędnie dopisanej obligacji (krok 5):**
+- `DELETE /api/bonds/{id}` usuwa trwale obligację razem z okresami. Sukces to 200 z pustą odpowiedzią. Usunięcie niczego nie rozlicza.
+- Odmowa (400, bez żadnych zmian), sprawdzane w tej kolejności: brak obligacji („Bond does not exist”), jakikolwiek wykup, wcześniejszy lub w terminie („Redeemed bond cannot be deleted”), jakikolwiek rozliczony okres, także kwotą 0,00 („Bond with a booked payout cannot be deleted”), pieniądze do oddania na usunięte konto („Account does not exist”).
+- Wypłatę należną, ale jeszcze niezaksięgowaną, usunięcie przekreśla (decyzja użytkownika D1a). Ryzyko: prawdziwa obligacja usunięta przez pomyłkę i dopisana ponownie po dniu wypłaty traci tę wypłatę, a po terminie nie da się jej dopisać.
+- Obligację kupioną bez pobrania z konta można usunąć także wtedy, gdy konto jest usunięte (decyzja użytkownika D2a).
+- `GET /api/bonds` oraz odpowiedzi `POST` i `PUT` mają nowe pole `deductedFromAccount`: czy zakup pobrał pieniądze z konta, więc czy usunięcie je odda.
+- Usuwanie blokuje wiersz obligacji, potem konto, tak jak rozliczenie, wykup i zmiana stopy. Z dwóch równoczesnych usunięć udaje się jedno.
 
 **Stopy okresów:** wpisuje się pełny procent roczny z marżą. Stopę można poprawić także po zaksięgowaniu odsetek i po zamknięciu obligacji, ale nie można jej usunąć. Decyzja użytkownika (2026-12-26): wypłata jest wtedy przeliczana, pierwotny wpis przychodu dostaje nową kwotę ze starą datą, a saldo może spaść poniżej zera. Okres musi zaczynać się najpóźniej w następnym miesiącu, a stopa od drugiego okresu nie może być niższa niż marża. Stóp OTS i TOS się nie zmienia.
 

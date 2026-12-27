@@ -607,7 +607,8 @@ class BondServiceRedeemTest {
             margin = if (type.variableRate) BigDecimal("1.50") else null,
             earlyRedemptionFee = if (type == BondType.OTS) null else BigDecimal("0.50"),
             periods = periods,
-            purchasedQuantity = quantity
+            purchasedQuantity = quantity,
+            deductedFromAccount = true
         )
     }
 }

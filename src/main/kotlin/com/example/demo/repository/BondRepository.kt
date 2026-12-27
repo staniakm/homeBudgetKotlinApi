@@ -169,6 +169,12 @@ class BondRepository(private val helper: RepositoryHelper) {
         setBigDecimal(5, payout)
     }!!
 
+    /** Deletes the periods of the bond and then the bond. */
+    fun delete(id: Long) {
+        helper.updateJdbc(SqlQueries.DELETE_BOND_PERIODS) { setLong(1, id) }
+        helper.updateJdbc(SqlQueries.DELETE_BOND) { setLong(1, id) }
+    }
+
     /** Sets the latest redemption date when no bonds are left, and clears it otherwise. */
     fun refreshClosedDate(bondId: Long) {
         helper.updateJdbc(SqlQueries.REFRESH_BOND_CLOSED_DATE) { setLong(1, bondId) }

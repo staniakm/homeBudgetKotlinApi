@@ -145,7 +145,7 @@ class BondValuationControllerTest : BondHttpTest() {
             )
         )
         findBonds().single().toString() shouldBe updated.toString()
-        listOf(created, updated).forEach { it.has("deductedFromAccount") shouldBe false }
+        listOf(created, updated).forEach { it["deductedFromAccount"].toString() shouldBe "true" }
     }
 
     @Test

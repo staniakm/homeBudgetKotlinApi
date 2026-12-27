@@ -157,7 +157,8 @@ class BondServiceTest {
                 period(2, "2027-12-26", "2028-12-26", null),
                 period(3, "2028-12-26", "2029-12-26", null),
                 period(4, "2029-12-26", "2030-12-26", null)
-            )
+            ),
+            deductedFromAccount = false
         )
         result shouldBe savedBonds.single()
         accountWrites() shouldBe emptyList()
@@ -441,7 +442,8 @@ class BondServiceTest {
             recordedDate = LocalDate.of(2026, 12, 1),
             margin = BigDecimal("1.50"),
             earlyRedemptionFee = BigDecimal("2.00"),
-            periods = periods
+            periods = periods,
+            deductedFromAccount = true
         )
 
         service.withValuation(edo) shouldBe BondDetails(
@@ -473,7 +475,8 @@ class BondServiceTest {
                 )
             ),
             missingRates = emptyList(),
-            maturityPaymentDate = LocalDate.of(2034, 8, 21) // the bond matures on Sunday
+            maturityPaymentDate = LocalDate.of(2034, 8, 21), // the bond matures on Sunday
+            deductedFromAccount = true
         )
         mockingDetails(bondRepository).invocations.filterNot { it.method.name.startsWith("find") }.size shouldBe 0
     }
@@ -894,7 +897,8 @@ class BondServiceTest {
             period(1, "2026-12-10", "2027-12-10", "4.4"),
             period(2, "2027-12-10", "2028-12-10", "4.4"),
             period(3, "2028-12-10", "2029-12-10", "4.4")
-        )
+        ),
+        deductedFromAccount = true
     )
 
     private fun period(number: Int, start: String, end: String, rate: String?) =
@@ -914,7 +918,8 @@ class BondServiceTest {
         recordedDate = getArgument(7),
         margin = getArgument(8),
         earlyRedemptionFee = getArgument(9),
-        periods = getArgument(11)
+        periods = getArgument(11),
+        deductedFromAccount = getArgument(10)
     )
 
     // The contract does not fix the scale of values passed to the repository, so it is ignored here.

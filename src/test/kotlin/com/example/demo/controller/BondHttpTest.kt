@@ -39,15 +39,20 @@ abstract class BondHttpTest : IntegrationTest() {
     /** Buys a bond and returns the response body. Give the margin and the fee only when the type needs them. */
     protected fun buy(
         type: String, quantity: Int, rate: String, purchaseDate: String,
-        margin: String? = null, fee: String? = null, price: String = "100.00"
+        margin: String? = null, fee: String? = null, price: String = "100.00",
+        accountId: Int = 1, deductFromAccount: Boolean? = null
     ): String {
         val response = send(
             HttpMethod.POST, BONDS_URL,
-            """{"accountId":1,"type":"$type","quantity":$quantity,"firstPeriodRate":$rate,"margin":$margin,
-                "earlyRedemptionFee":$fee,"purchasePrice":$price,"purchaseDate":"$purchaseDate"}"""
+            """{"accountId":$accountId,"type":"$type","quantity":$quantity,"firstPeriodRate":$rate,"margin":$margin,
+                "earlyRedemptionFee":$fee,"purchasePrice":$price,"purchaseDate":"$purchaseDate",
+                "deductFromAccount":$deductFromAccount}"""
         )
         return bodyOf(response)
     }
+
+    protected fun delete(id: Long): TestHttpResponse<String> =
+        restTemplate.exchange("$BONDS_URL/$id", HttpMethod.DELETE, null, String::class.java)
 
     protected fun putRates(id: Long, json: String): TestHttpResponse<String> =
         send(HttpMethod.PUT, "$BONDS_URL/$id/rates", json)

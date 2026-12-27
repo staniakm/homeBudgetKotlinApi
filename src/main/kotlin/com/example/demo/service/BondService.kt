@@ -53,7 +53,8 @@ class BondService(
             valuation = BondValuationCalculator.calculate(bond, today),
             purchasedQuantity = bond.purchasedQuantity,
             missingRates = BondSettlementRules.missingRates(bond, bondRepository.findRedemptions(bond.id), today),
-            maturityPaymentDate = BondTerm.maturityPaymentDate(bond.maturityDate)
+            maturityPaymentDate = BondTerm.maturityPaymentDate(bond.maturityDate),
+            deductedFromAccount = bond.deductedFromAccount
         )
     }
 
@@ -169,6 +170,21 @@ class BondService(
         bondPayoutService.correct(id)
         return checkNotNull(bondRepository.findClosedByRedemptionId(redemptionId)) { "Created redemption not found" }
             .withPaymentDates()
+    }
+
+    @Transactional(transactionManager = "transactionManager")
+    fun delete(id: Long) {
+        val bond = requireNotNull(bondRepository.findForUpdate(id)) { "Bond does not exist" }
+        require(bondRepository.findRedemptions(id).isEmpty() && bondRepository.findMaturityRedemption(id) == null) {
+            "Redeemed bond cannot be deleted"
+        }
+        require(bond.periods.none { it.settlement != null }) { "Bond with a booked payout cannot be deleted" }
+
+        if (bond.deductedFromAccount) {
+            val cost = bond.purchasePrice * bond.purchasedQuantity.toBigDecimal()
+            require(accountRepository.creditMoney(bond.accountId, cost)) { "Account does not exist" }
+        }
+        bondRepository.delete(id)
     }
 
     // A redemption which closes the bond requires the rates of all interest still to be paid.

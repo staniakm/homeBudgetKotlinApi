@@ -80,7 +80,9 @@ data class Bond(
     val margin: BigDecimal?,
     val earlyRedemptionFee: BigDecimal?,
     val periods: List<BondPeriod>,
-    val purchasedQuantity: Int = quantity
+    val purchasedQuantity: Int = quantity,
+    /** Whether the purchase took money from the account. */
+    val deductedFromAccount: Boolean
 )
 
 data class CreateBondRequest(
@@ -131,7 +133,8 @@ data class BondDetails(
     val purchasedQuantity: Int = quantity,
     /** Numbers of periods whose missing rate holds back a payout that is already due. */
     val missingRates: List<Int>,
-    val maturityPaymentDate: LocalDate
+    val maturityPaymentDate: LocalDate,
+    val deductedFromAccount: Boolean
 )
 
 data class BondRate(val number: Int, val annualRate: BigDecimal)
@@ -204,7 +207,8 @@ val bondWithPeriodMapper: (row: ResultSet, _: Any?) -> Bond = { row, _ ->
                 }
             )
         ),
-        row.getInt("purchased_quantity")
+        row.getInt("purchased_quantity"),
+        row.getBoolean("deducted_from_account")
     )
 }
 

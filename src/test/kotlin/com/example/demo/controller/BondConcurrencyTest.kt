@@ -1,11 +1,14 @@
 package com.example.demo.controller
 
+import com.example.demo.TestHttpResponse
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.comparables.shouldBeEqualComparingTo
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Value
+import org.springframework.http.HttpStatus
 import java.math.BigDecimal
 import java.net.URI
 import java.net.http.HttpClient
@@ -112,6 +115,132 @@ class BondConcurrencyTest : BondHttpTest() {
         balance() shouldBeEqualComparingTo BigDecimal("40028.35")
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = [2, 8])
+    fun `should return money only once when deletions are simultaneous`(count: Int) {
+        setBalance("5000.00")
+        buy("TOS", 10, "4.40", "2026-12-26", fee = "1.00", price = "99.90")
+
+        val responses = whileBondIsLocked { releaseWhenBlocked ->
+            sendAtOnce(count, "$BONDS_URL/1", method = "DELETE") { releaseWhenBlocked(count) }
+        }
+
+        responses.count { it.statusCode() == 200 } shouldBe 1
+        assertRejected(responses, count - 1, "Bond does not exist")
+        balance() shouldBeEqualComparingTo BigDecimal("5000.00")
+        incomes().shouldBeEmpty()
+        storedBonds().shouldBeEmpty()
+        storedData().getValue("bond_period").shouldBeEmpty()
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `should either delete or redeem bond when both are simultaneous`(deleteFirst: Boolean) {
+        setBalance("5000.00")
+        on("2026-12-01") { buy("TOS", 10, "4.40", "2026-12-01", fee = "1.00", price = "99.90") }
+        setTime(TODAY)
+
+        val (deletion, redemption) = runAgainstDeletion(deleteFirst) { redeem(1, redemptionJson("4", "100.00")) }
+
+        if (deleteFirst) {
+            bodyOfEmpty(deletion)
+            assertError(redemption!!, "Bond does not exist or is already redeemed")
+            balance() shouldBeEqualComparingTo BigDecimal("5000.00")
+            storedBonds().shouldBeEmpty()
+            storedRedemptions().shouldBeEmpty()
+            incomes().shouldBeEmpty()
+        } else {
+            bodyOf(redemption!!)
+            assertError(deletion, "Redeemed bond cannot be deleted")
+            balance() shouldBeEqualComparingTo BigDecimal("4401.00")
+            storedBonds() shouldBe listOf("10 open")
+            storedRedemptions().size shouldBe 1
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `should either delete or change rate of bond when both are simultaneous`(deleteFirst: Boolean) {
+        buyMonthlyBondRecordedInDecember(purchaseDate = "2026-10-15")
+
+        val (deletion, change) = runAgainstDeletion(deleteFirst) { putRates(1, 2 to "4.00") }
+
+        if (deleteFirst) {
+            bodyOfEmpty(deletion)
+            assertError(change!!, "Bond does not exist")
+            balance() shouldBeEqualComparingTo BigDecimal("50000.00")
+            storedBonds().shouldBeEmpty()
+            incomes().shouldBeEmpty()
+        } else {
+            bodyOf(change!!)
+            assertError(deletion, "Bond with a booked payout cannot be deleted")
+            balance() shouldBeEqualComparingTo BigDecimal("40026.73")
+            incomes() shouldBe listOf("2026-12-15 26.73 Odsetki: ROR1027")
+        }
+    }
+
+    // In the first order the settlement has the deleted bond on its list. It must still settle the other bond.
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `should either delete or settle bond when both are simultaneous`(deleteFirst: Boolean) {
+        setBalance("30000.00")
+        on("2026-10-12") {
+            repeat(2) { buy("ROR", 100, "4.00", "2026-10-12", margin = "0", fee = "0.50", price = "99.90") }
+        }
+        setTime("2026-11-12T12:00:00Z")
+
+        val (deletion) = runAgainstDeletion(deleteFirst) {
+            bondSettlementService.settleDue()
+            null
+        }
+
+        if (deleteFirst) {
+            bodyOfEmpty(deletion)
+            balance() shouldBeEqualComparingTo BigDecimal("20036.73")
+            storedBonds() shouldBe listOf("100 open")
+            settledPeriods() shouldBe listOf("2 1 2026-11-12 33.00 6.27 26.73")
+        } else {
+            assertError(deletion, "Bond with a booked payout cannot be deleted")
+            balance() shouldBeEqualComparingTo BigDecimal("10073.46")
+            storedBonds() shouldBe listOf("100 open", "100 open")
+            settledPeriods() shouldBe
+                listOf("1 1 2026-11-12 33.00 6.27 26.73", "2 1 2026-11-12 33.00 6.27 26.73")
+        }
+    }
+
+    private fun bodyOfEmpty(response: TestHttpResponse<String>) {
+        response.statusCode shouldBe HttpStatus.OK
+        response.body.orEmpty() shouldBe ""
+    }
+
+    /**
+     * Runs a deletion of bond 1 and another operation while the bond is locked. The second one starts only when the
+     * first one waits for the lock, so the database serves them in this order.
+     */
+    private fun runAgainstDeletion(
+        deleteFirst: Boolean,
+        other: () -> TestHttpResponse<String>?
+    ): Pair<TestHttpResponse<String>, TestHttpResponse<String>?> {
+        val deletion: () -> TestHttpResponse<String>? = { delete(1) }
+        val actions = if (deleteFirst) listOf(deletion, other) else listOf(other, deletion)
+        val executor = Executors.newFixedThreadPool(actions.size)
+        val results = try {
+            whileBondIsLocked { releaseWhenBlocked ->
+                val futures = actions.mapIndexed { index, action ->
+                    executor.submit(Callable { action() }).also {
+                        if (index == 0) waitUntilBlocked(1)
+                    }
+                }
+                releaseWhenBlocked(actions.size)
+                futures.map { it.get(TIME_LIMIT.seconds, TimeUnit.SECONDS) }
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+        val (deleted, answer) = if (deleteFirst) results else results.reversed()
+        return deleted!! to answer
+    }
+
     /** Interest of period 2 is due since 2026-12-15 and not booked yet. */
     private fun prepareInterestDueInDecember() {
         buyMonthlyBondRecordedInDecember(purchaseDate = "2026-10-15")
@@ -179,13 +308,18 @@ class BondConcurrencyTest : BondHttpTest() {
         path: String = BONDS_URL,
         json: String =
             """{"accountId":2,"type":"TOS","quantity":3,"firstPeriodRate":4.40,"earlyRedemptionFee":1.00}""",
+        method: String = "POST",
         afterStart: () -> Unit = {}
     ): List<HttpResponse<String>> {
         val client = HttpClient.newBuilder().connectTimeout(TIME_LIMIT).build()
         val request = HttpRequest.newBuilder(URI("http://localhost:$port$path"))
             .timeout(TIME_LIMIT)
             .header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString(json))
+            .method(
+                method,
+                if (method == "DELETE") HttpRequest.BodyPublishers.noBody()
+                else HttpRequest.BodyPublishers.ofString(json)
+            )
             .build()
         val ready = CountDownLatch(count)
         val start = CountDownLatch(1)

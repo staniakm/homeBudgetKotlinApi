@@ -689,7 +689,8 @@ class BondValuationCalculatorTest {
             recordedDate = start,
             margin = if (type.variableRate) BigDecimal("1.50") else null,
             earlyRedemptionFee = fee?.let { BigDecimal(it) },
-            periods = periods
+            periods = periods,
+            deductedFromAccount = true
         )
     }
 }

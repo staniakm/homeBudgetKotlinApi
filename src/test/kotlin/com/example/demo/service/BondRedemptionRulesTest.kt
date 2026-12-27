@@ -130,7 +130,8 @@ class BondRedemptionRulesTest {
             recordedDate = start,
             margin = if (type.variableRate) BigDecimal("1.50") else null,
             earlyRedemptionFee = if (type == BondType.OTS) null else BigDecimal("2.00"),
-            periods = periods
+            periods = periods,
+            deductedFromAccount = true
         )
     }
 }

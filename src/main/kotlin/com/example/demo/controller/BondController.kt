@@ -32,4 +32,10 @@ class BondController(private val bondService: BondService) {
     @PostMapping("/{id}/redeem")
     fun redeemBond(@PathVariable id: Long, @RequestBody request: RedeemBondRequest): ResponseEntity<ClosedBond> =
         ResponseEntity.ok(bondService.redeem(id, request))
+
+    @DeleteMapping("/{id}")
+    fun deleteBond(@PathVariable id: Long): ResponseEntity<Unit> {
+        bondService.delete(id)
+        return ResponseEntity.ok().build()
+    }
 }
