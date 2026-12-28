@@ -1,6 +1,6 @@
 # Specyfikacja: lokaty, obligacje, akcje, IKE/IKZE, cykliczne zakupy
 
-Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2026-12-26). Element 2 (obligacje): kroki 1-7 gotowe, odbiór użytkownika przed wdrożeniem.
+Status: element 1 (lokaty) zrealizowany, odebrany i wdrożony w wersji 0.0.20 (2026-12-26). Element 2 (obligacje): kroki 1-7 wdrożone w wersji 0.0.21 (2026-12-27), czeka na odbiór użytkownika.
 
 ## 1. Zasady pracy
 
@@ -217,14 +217,14 @@ Przykłady kroku 4 (brutto / podatek / netto lub kwota na konto):
 6. Ochrona przed podwójnym zapisem lokat i obligacji.
 7. Automatyczne pobieranie oprocentowania okresów.
 
-### Przed wdrożeniem
+### Wdrożenie (2026-12-27, wersja 0.0.21)
 
-1. Kopia bazy.
-2. Uruchomić `db/bonds.sql`.
-3. Uruchomić `db/request-keys.sql`.
-4. Sprawdzić prawa UPDATE i DELETE na `public.income` dla `apiUser` (`has_table_privilege`); nadać je tylko po decyzji użytkownika.
-5. Sprawdzić, czy kontener ma dostęp do static.nbp.pl i api-sdp.stat.gov.pl.
-6. W drugiej połowie lutego 2027 sprawdzić, czy GUS pokazuje wstępny wskaźnik za styczeń.
+- Przed wdrożeniem zrobiono kopię bazy. Skrypty `db/bonds.sql` i `db/request-keys.sql` są uruchomione na produkcji: nie uruchamiać ich ponownie.
+- `apiUser` ma prawa SELECT, INSERT, UPDATE i DELETE na `public.income`.
+- static.nbp.pl i api-sdp.stat.gov.pl są dostępne z sieci kontenera.
+- Po wdrożeniu odczyty działają, a salda kont się nie zmieniły. Zakupów, wykupów ani wypłat na produkcji jeszcze nie sprawdzono.
+
+**Do sprawdzenia później:** w drugiej połowie lutego 2027, czy GUS pokazuje wstępny wskaźnik za styczeń.
 
 ## 6. Element 3: akcje
 
